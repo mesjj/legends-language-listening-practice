@@ -31,6 +31,8 @@ document.addEventListener("focusout", () => document.body.classList.remove("typi
 
 let ch = store.get("rpg", null);
 const S = { ep: null, T: null, lines: [], view: "town", F: null, alembic: [], loot: null };
+// under the hub (http://…/leyendas/rpg.html) the top left links home (all the games) and Rumbo
+if (/\/leyendas\/[^/]*$/.test(location.pathname)) document.body.classList.add("hubbed");
 
 const save = () => store.set("rpg", ch);
 const stats = () => E.charStats(ch);
@@ -3293,13 +3295,23 @@ function coinRain(layer, color, n, delay = 0.8) {
 // A group (or a boss) beaten: a celebration over the whole screen, like the dice's, with what dropped.
 // It lets clicks and keys through, so the loot buttons underneath work at once; it fades by itself,
 // and goes as soon as you move on.
-function endCelebration() { clearTimeout(celebrateWin.wait); document.querySelector(".wincel")?.remove(); }
-function celebrateWin(opts) {
-  endCelebration();
+function endCelebration() { clearTimeout(celebrateWin.wait); document.querySelector(".wincel")?.remove(); animalCheer(); }
+// an animal won in a fight: its own cheer, once the victory card is gone (so the two never overlap)
+function animalCheer() {
+  const a = celebrateWin.animal || celebrateWin.waitAnimal;
+  if (!a) return;
+  celebrateWin.animal = celebrateWin.waitAnimal = null; clearTimeout(celebrateWin.animalT);
+  celebrate({ drop: true, companion: a.type, id: a.id });
+}
+function celebrateWin(opts, retry) {
+  if (!retry) endCelebration();
   // one show at a time: wait for the dice (or a boss's finisher) still playing; moving on cancels it
   const busy = document.querySelector(".diceshow:not(.wincel), .bossleap") || (pendingDice.size && document.body);
-  if (busy) { busy.classList.add("hurry"); return void (celebrateWin.wait = setTimeout(() => celebrateWin(opts), 250)); }
-  const { boss, title, sub, gold, items } = opts;
+  if (busy) { busy.classList.add("hurry"); celebrateWin.waitAnimal = opts.animal; return void (celebrateWin.wait = setTimeout(() => celebrateWin(opts, true), 250)); }
+  celebrateWin.waitAnimal = null;
+  const { boss, title, sub, gold, items, animal } = opts;
+  if (animal) celebrateWin.animal = animal;
+  const ax = animal && COMPANION[animal.type].list[animal.id];
   const top = items.filter((it) => BEAM_RANK[it.rarity]);
   const best = top.length ? E.itemColor(top.sort((a, b) => BEAM_RANK[b.rarity] - BEAM_RANK[a.rarity])[0]) : "#f0d25c";
   const shown = items.slice(0, 8);
@@ -3307,6 +3319,7 @@ function celebrateWin(opts) {
     <div class="dicebox win wincard"><i class="dice-bulbs"></i>
       <div class="dice-banner">${boss ? "¡Victoria!" : "¡Grupo derrotado!"}</div>
       <div class="win-title">${esc(title)}</div>${sub ? `<div class="win-sub">${sub}</div>` : ""}
+      ${ax ? `<div class="win-animal"><img class="${animal.type}" src="${compImg(animal.type, animal.id)}" alt=""><span><b>${animal.type === "pet" ? "¡Una mascota nueva!" : "¡Una montura nueva!"}</b>${esc(ax.name)} · nivel ${ax.lvl}</span></div>` : ""}
       ${gold ? `<div class="win-gold">${icon("coins-pile", "#f0d25c")} +<b data-to="${gold}">0</b> de oro</div>` : ""}
       ${shown.length ? `<div class="win-items">${shown.map((it, i) => `<div class="win-item${BEAM_RANK[it.rarity] ? " top" : ""}" style="--c:${E.itemColor(it)};animation-delay:${0.5 + i * 0.18}s">${itemIco(it)}<span>${esc(it.unid ? `${RARITY[it.rarity]?.name || ""} sin identificar` : E.itemName(it))}</span></div>`).join("")}${items.length > shown.length ? `<div class="win-more">y ${items.length - shown.length} más</div>` : ""}</div>`
         : gold ? "" : `<div class="win-sub">Nada en el suelo esta vez.</div>`}
@@ -3322,9 +3335,11 @@ function celebrateWin(opts) {
     const step = () => { const k = ms ? Math.min(1, (performance.now() - t0) / ms) : 1; g.textContent = Math.round(to * (1 - Math.pow(1 - k, 3))); if (k < 1 && g.isConnected) requestAnimationFrame(step); };
     setTimeout(step, 350);
   }
-  const stay = (boss ? 4800 : 2600) + Math.min(8, items.length) * 180;
+  if (animal) { sfx.fanfare(); }
+  const stay = (boss ? 4800 : 2600) + Math.min(8, items.length) * 180 + (animal ? 900 : 0);
   setTimeout(() => layer.classList.add("out"), stay);
   setTimeout(() => layer.remove(), stay + 500);
+  if (animal) celebrateWin.animalT = setTimeout(animalCheer, stay + 500);
 }
 const dieIco = (kind = "racha") => `<i class="die-ico${kind === "oido" ? " ear" : ""}" aria-hidden="true"></i>`;
 // Two percentile dice tumble and land; on a win, the gold prize die (a d20) rolls too, and the prize shows.
@@ -4465,6 +4480,7 @@ function showCheer() {
   if (!c) return;
   if (c.mound) return showMoundCheer(c);
   if (c.stable) return showStableCheer(c);
+  if (c.drop) return showDropCheer(c);
   if (c.companion && c.id) return showCompanionCheer(c);
   const color = E.itemColor(c.it), R = RARITY[c.it.rarity].name;
   const sparks = Array.from({ length: 28 }, (_, i) => `<i style="--a:${(i * 360) / 28 + (i % 3) * 7}deg;--d:${0.9 + (i % 5) * 0.25}s;--r:${110 + (i % 4) * 45}px"></i>`).join("");
@@ -4522,6 +4538,25 @@ function showCompanionCheer(c) {
       <button class="primary" id="cheerOk">${cheers.length > 1 ? "Siguiente premio" : "¡Seguir!"}</button>
     </div>`, { cls: "cheerbox", onClose: () => { cheers.shift(); if (cheers.length) setTimeout(showCheer, 250); } });
   d.querySelector("#cheerOk").onclick = () => closeDialog();
+  setTimeout(() => d.querySelector("#cheerOk")?.focus(), 50);
+  sfx.fanfare();
+}
+function showDropCheer(c) {
+  const C = COMPANION[c.companion], x = C.list[c.id], pet = c.companion === "pet";
+  const sparks = Array.from({ length: 28 }, (_, i) => `<i style="--a:${(i * 360) / 28 + (i % 3) * 7}deg;--d:${0.9 + (i % 5) * 0.25}s;--r:${110 + (i % 4) * 45}px"></i>`).join("");
+  const withYou = ch[C.on] === c.id;
+  const d = dialog(`<div class="cheer" style="--c:#f2d27a">
+      <div class="sparks" aria-hidden="true">${sparks}</div>
+      <p class="cheer-kicker">Al ganar el combate</p>
+      <h3>${pet ? "¡Una mascota nueva!" : "¡Una montura nueva!"}</h3>
+      <p class="cheer-what">${pet ? `Se une a tu establo una mascota de nivel ${x.lvl}.` : `Se une a tu establo una montura de nivel ${x.lvl}.`}</p>
+      <div class="cheer-comp"><img class="${c.companion}" src="${compImg(c.companion, c.id)}" alt=""><div><b>${esc(x.name)}</b><span class="dim">${esc(compKindLine(c.companion, c.id))} · ${esc(companionLine(c.companion, c.id))}</span>
+        <span class="dim small" id="cheerWith">${withYou ? "Va contigo." : "La tienes en el establo."}</span></div></div>
+      <div class="row" style="justify-content:center">${withYou ? "" : `<button id="cheerTake">Llevarlo contigo</button>`}<button class="primary" id="cheerOk">${cheers.length > 1 ? "Siguiente premio" : "¡Seguir!"}</button></div>
+    </div>`, { cls: "cheerbox", onClose: () => { cheers.shift(); if (cheers.length) setTimeout(showCheer, 250); } });
+  d.querySelector("#cheerOk").onclick = () => closeDialog();
+  const take = d.querySelector("#cheerTake");
+  if (take) take.onclick = () => { ch[C.on] = c.id; save(); renderPanels(); renderHud(); renderMe(); take.remove(); d.querySelector("#cheerWith").textContent = "Va contigo."; };
   setTimeout(() => d.querySelector("#cheerOk")?.focus(), 50);
   sfx.fanfare();
 }
@@ -4937,7 +4972,7 @@ function victory() {
     </div>`;
   renderGround();
   celebrateWin({ boss: wasBoss, title: wasBoss ? `${BOSSNAME(S.zone)} ha caído.` : S.zone.name,
-    sub: wasBoss && !S.zone.endless && nz ? `Se abre el camino a <b>${esc(nz.name)}</b>.` : "", gold: S.loot.gold, items: S.loot.items });
+    sub: wasBoss && !S.zone.endless && nz ? `Se abre el camino a <b>${esc(nz.name)}</b>.` : "", gold: S.loot.gold, items: S.loot.items, animal });
   const home = () => { endCelebration(); S.F = null; show("town"); };
   const next = wasBoss && !S.zone.endless ? home : startEncounter;
   $("#goMain").onclick = () => { endCelebration(); collectThen(next); };
