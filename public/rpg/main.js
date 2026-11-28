@@ -601,8 +601,23 @@ function showPlaying() {
 for (const el of [audio, cardAudio]) for (const ev of ["pause", "ended", "error"]) el.addEventListener(ev, () => { if (playing?.el === el) markDone(); });
 
 // ---------- HUD ----------
+// the Índice de oído in the header: the rating for how you're playing now (by your weapon), both in its tooltip
+function renderScore() {
+  const b = $("#scoreBtn");
+  if (!b) return;
+  if (!ch?.rating) return void (b.hidden = true);
+  const R = ch?.rating, k = scoreKind() === "cloze" && R?.cloze?.n ? "cloze" : R?.dict?.n ? "dict" : R?.cloze?.n ? "cloze" : null;
+  b.hidden = !k;
+  if (!k) return;
+  const v = RT.shown(R[k].th), prov = RT.provisional(R[k]);
+  const html = `<span class="sk">${k === "cloze" ? "Huecos" : "Dictado"}</span> <b>${v}</b>${prov ? "<i>?</i>" : ""}`;
+  if (b._html !== html) { b.innerHTML = html; b._html = html; }
+  b.title = `Índice de oído: ${[["dict", "Dictado"], ["cloze", "Huecos"]].filter(([q]) => R[q]?.n).map(([q, name]) => `${name} ${RT.shown(R[q].th)}${RT.provisional(R[q]) ? " (provisional)" : ""}`).join(", ")}. Clic para verlo.`;
+  b.onclick = () => show("oido");
+}
 function renderHud() {
   if (!ch) return;
+  renderScore();
   const st = stats();
   ch.life = Math.min(ch.life, st.maxLife);
   ch.mana = Math.min(ch.mana, st.maxMana);
@@ -1633,6 +1648,7 @@ function show(view) {
   // the streak lasts through the village too: it ends only when you miss or fall
   closeMenu(); tip.hidden = true;
   $("#hud").hidden = !ch || view === "create";
+  renderScore();
   ({ create: renderCreate, town: renderTown, map: renderMap, fight: renderFight, dead: renderDead, oido: renderOido })[view]();
   renderHud();
   placeMusic();
