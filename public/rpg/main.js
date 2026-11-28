@@ -1855,7 +1855,7 @@ function moundPanel() {
   const types = Object.keys(GEMS);
   const relics = [...ch.inv, ...(ch.stash || [])].filter((x) => x.kind === "relic"), k = Math.floor(M.length / MOUND_STEP);
   const transform = `<div class="moundrelic${relics.length ? " have" : ""}">${itemIco(E.makeRelic())}<div><b style="color:${RARITY.relic.color}">Transformador del montón</b>
-    <span class="dim">${relics.length ? `Tienes ${relics.length}. ` : "Cae muy rara vez, sobre todo de los jefes. "}Por cada ${MOUND_STEP} gemas perfectas del montón: un objeto mítico, o una mascota o una montura de un nivel o dos por encima de la mejor que hayas tenido (de nivel ${MOUND_MIN_LVL} como mínimo). Se gasta al usarlo.${k ? ` Ahora daría ${k} ${k === 1 ? "premio" : "premios"}${M.length % MOUND_STEP ? ` y quedarían ${M.length % MOUND_STEP} gemas` : ""}.` : ` Te faltan ${MOUND_STEP - (M.length % MOUND_STEP)} gemas para el primero.`}</span></div>
+    <span class="dim">${relics.length ? `Tienes ${relics.length}. ` : "Cae muy rara vez, sobre todo de los jefes. "}Por cada ${MOUND_STEP} gemas perfectas del montón: un objeto mítico, o una mascota o una montura de dos niveles por encima de la mejor que hayas tenido (de nivel ${MOUND_MIN_LVL} como mínimo). Se gasta al usarlo.${k ? ` Ahora daría ${k} ${k === 1 ? "premio" : "premios"}${M.length % MOUND_STEP ? ` y quedarían ${M.length % MOUND_STEP} gemas` : ""}.` : ` Te faltan ${MOUND_STEP - (M.length % MOUND_STEP)} gemas para el primero.`}</span></div>
     <button id="moundGo" class="primary" ${relics.length && k ? "" : "disabled"}>Transformar el montón</button></div>`;
   return `${transform}<div class="row">${massGemButton()}</div><p class="dim">Al montón se echan gemas perfectas. Solas no dan nada: se quedan ahí, una encima de otra. ${touch() ? "Toca" : "Clic en"} una gema perfecta de la bolsa para echarla, o usa los botones.</p>
     <h3 class="rwtitle">${M.length ? `${M.length} ${M.length === 1 ? "gema perfecta" : "gemas perfectas"} en el montón` : "El montón está vacío"}</h3>
@@ -1865,10 +1865,10 @@ function moundPanel() {
 }
 // The transformer: every MOUND_STEP gems (the last thrown first, so the heap shrinks from the top) become
 // one prize: a mythic, a pet or a mount, a third each. Fights drop low-level animals often enough, so the
-// Montón's are rare ones: a level or two above the best of that kind you've ever had (never under MOUND_MIN_LVL)
+// Montón's are rare ones: always two levels above the best of that kind you've ever had (never under MOUND_MIN_LVL)
 const MOUND_STEP = 100, MOUND_MIN_LVL = 5;
 const bestSeen = (type) => Math.max(0, ...Object.keys(ch.stableSeen || {}).filter((k) => k.startsWith(type + ":")).map((k) => +k.split(":")[1]));
-const moundLevel = (type) => Math.min(STABLE_LEVELS, Math.max(MOUND_MIN_LVL, bestSeen(type) + 1 + (Math.random() < 0.35 ? 1 : 0)));
+const moundLevel = (type) => Math.min(STABLE_LEVELS, Math.max(MOUND_MIN_LVL, bestSeen(type) + 2));
 function transformMound() {
   const M = ch.mound || [], k = Math.floor(M.length / MOUND_STEP);
   const relic = ch.inv.find((x) => x.kind === "relic") || (ch.stash || []).find((x) => x.kind === "relic");
