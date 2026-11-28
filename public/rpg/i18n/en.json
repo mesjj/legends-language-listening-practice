@@ -5390,4 +5390,8 @@
 "La tienes en el establo.":"It's in your stable.",
 "Llevarlo contigo":"Take it with you",
 "Al ganar el combate":"On winning the fight",
-"Lista":"List"}
+"Lista":"List",
+"En la aldea, en el Montón: por cada {0} gemas perfectas del montón, un objeto mítico, o una mascota o una montura de nivel alto (por encima de la mejor que hayas tenido). Se gasta al usarlo; las gemas que sobren se quedan.":"In the village, at the Pile: for every {0} perfect gems in the pile, one mythic item, or a high-level pet or mount (above the best you've had). It's spent when used; any leftover gems stay.",
+"En el Montón: cada {0} gemas perfectas, un mítico o una mascota o montura de nivel alto":"At the Pile: every {0} perfect gems, a mythic or a high-level pet or mount",
+"{0}Por cada {1} gemas perfectas del montón: un objeto mítico, o una mascota o una montura de un nivel o dos por encima de la mejor que hayas tenido (de nivel {2} como mínimo). Se gasta al usarlo.{3}":"{0}For every {1} perfect gems in the pile: one mythic item, or a pet or mount one or two levels above the best you've had (level {2} at minimum). It's spent when used.{3}",
+"Cae muy rara vez: en la aldea, en el Montón, convierte cada {0} gemas perfectas en un mítico, o en una mascota o una montura de nivel alto.":"Very rarely drops: in the village, at the Pile, it turns every {0} perfect gems into a mythic, or into a high-level pet or mount."}

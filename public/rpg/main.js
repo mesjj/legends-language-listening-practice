@@ -760,7 +760,7 @@ function tooltipHtml(it, compare = true) {
     out += `<div class="tline dim">Un conjunto rúnico despierta cuando todas sus runas están en un mismo objeto blanco (normal, superior o gastado), en cualquier orden.</div>`;
     return out + `<div class="tsub">Valor: ${E.itemValue(it)} de oro</div>`;
   }
-  if (it.kind === "relic") return out + `<div class="tsub" style="color:${color}">Reliquia · muy rara</div><div class="tline">En la aldea, en el Montón: por cada ${MOUND_STEP} gemas perfectas del montón, un objeto mítico, una mascota o una montura. Se gasta al usarlo; las gemas que sobren se quedan.</div><div class="tsub">No se vende</div>`;
+  if (it.kind === "relic") return out + `<div class="tsub" style="color:${color}">Reliquia · muy rara</div><div class="tline">En la aldea, en el Montón: por cada ${MOUND_STEP} gemas perfectas del montón, un objeto mítico, o una mascota o una montura de nivel alto (por encima de la mejor que hayas tenido). Se gasta al usarlo; las gemas que sobren se quedan.</div><div class="tsub">No se vende</div>`;
   if (it.kind === "potion") {
     const P = POTIONS[it.potion];
     const txt = it.potion === "life" ? `Recupera ${P.heal[it.tier]} de vida` : it.potion === "mana" ? `Recupera ${P.mana[it.tier]} de maná` : "Recupera el 40% de vida y maná";
@@ -1204,7 +1204,7 @@ function listProps(it) {
     return it.potion === "life" ? `Recupera ${P.heal[it.tier]} de vida` : it.potion === "mana" ? `Recupera ${P.mana[it.tier]} de maná` : "Recupera el 40% de vida y maná";
   }
   if (it.kind === "runa") return [["w", "Arma"], ["a", "Armadura"], ["o", "Escudo"]].map(([k, l]) => `<div><span class="dim">${l}:</span> ${esc(E.propText(...RUNA[it.runa][k]))}</div>`).join("");
-  if (it.kind === "relic") return `En el Montón: cada ${MOUND_STEP} gemas perfectas, un mítico, una mascota o una montura`;
+  if (it.kind === "relic") return `En el Montón: cada ${MOUND_STEP} gemas perfectas, un mítico o una mascota o montura de nivel alto`;
   if (it.unid) return `<span class="unid">Sin identificar</span>`;
   let out = Object.entries(it.props).sort((a, b) => E.PROP_ORDER(a[0]) - E.PROP_ORDER(b[0])).map(([k, v]) => `<div>${esc(E.propText(k, v))}</div>`).join("");
   if (it.set) { const st = SETS.find((x) => x.id === it.set); out += `<div style="color:${RARITY[st.tier || "set"].color}">${esc(st.name)}</div>`; }
@@ -1855,7 +1855,7 @@ function moundPanel() {
   const types = Object.keys(GEMS);
   const relics = [...ch.inv, ...(ch.stash || [])].filter((x) => x.kind === "relic"), k = Math.floor(M.length / MOUND_STEP);
   const transform = `<div class="moundrelic${relics.length ? " have" : ""}">${itemIco(E.makeRelic())}<div><b style="color:${RARITY.relic.color}">Transformador del montón</b>
-    <span class="dim">${relics.length ? `Tienes ${relics.length}. ` : "Cae muy rara vez, sobre todo de los jefes. "}Por cada ${MOUND_STEP} gemas perfectas del montón: un objeto mítico, una mascota o una montura. Se gasta al usarlo.${k ? ` Ahora daría ${k} ${k === 1 ? "premio" : "premios"}${M.length % MOUND_STEP ? ` y quedarían ${M.length % MOUND_STEP} gemas` : ""}.` : ` Te faltan ${MOUND_STEP - (M.length % MOUND_STEP)} gemas para el primero.`}</span></div>
+    <span class="dim">${relics.length ? `Tienes ${relics.length}. ` : "Cae muy rara vez, sobre todo de los jefes. "}Por cada ${MOUND_STEP} gemas perfectas del montón: un objeto mítico, o una mascota o una montura de un nivel o dos por encima de la mejor que hayas tenido (de nivel ${MOUND_MIN_LVL} como mínimo). Se gasta al usarlo.${k ? ` Ahora daría ${k} ${k === 1 ? "premio" : "premios"}${M.length % MOUND_STEP ? ` y quedarían ${M.length % MOUND_STEP} gemas` : ""}.` : ` Te faltan ${MOUND_STEP - (M.length % MOUND_STEP)} gemas para el primero.`}</span></div>
     <button id="moundGo" class="primary" ${relics.length && k ? "" : "disabled"}>Transformar el montón</button></div>`;
   return `${transform}<div class="row">${massGemButton()}</div><p class="dim">Al montón se echan gemas perfectas. Solas no dan nada: se quedan ahí, una encima de otra. ${touch() ? "Toca" : "Clic en"} una gema perfecta de la bolsa para echarla, o usa los botones.</p>
     <h3 class="rwtitle">${M.length ? `${M.length} ${M.length === 1 ? "gema perfecta" : "gemas perfectas"} en el montón` : "El montón está vacío"}</h3>
@@ -1864,8 +1864,11 @@ function moundPanel() {
       return `<div class="ware">${itemIco(tmp)}<div><b style="color:${E.itemColor(tmp)}">${esc(E.itemName(tmp))}</b><span class="dim">${n ? `tienes ${n}` : "no tienes"}</span></div><button data-throw="${g}" ${n ? "" : "disabled"}>Echar una</button>${n > 1 ? `<button data-throw="${g}" data-all="1">Echar las ${n}</button>` : ""}</div>`; }).join("")}</div>`;
 }
 // The transformer: every MOUND_STEP gems (the last thrown first, so the heap shrinks from the top) become
-// one prize: a mythic, a pet or a mount, a third each (only kinds you can still get: a pet or mount you don't have)
-const MOUND_STEP = 100;
+// one prize: a mythic, a pet or a mount, a third each. Fights drop low-level animals often enough, so the
+// Montón's are rare ones: a level or two above the best of that kind you've ever had (never under MOUND_MIN_LVL)
+const MOUND_STEP = 100, MOUND_MIN_LVL = 5;
+const bestSeen = (type) => Math.max(0, ...Object.keys(ch.stableSeen || {}).filter((k) => k.startsWith(type + ":")).map((k) => +k.split(":")[1]));
+const moundLevel = (type) => Math.min(STABLE_LEVELS, Math.max(MOUND_MIN_LVL, bestSeen(type) + 1 + (Math.random() < 0.35 ? 1 : 0)));
 function transformMound() {
   const M = ch.mound || [], k = Math.floor(M.length / MOUND_STEP);
   const relic = ch.inv.find((x) => x.kind === "relic") || (ch.stash || []).find((x) => x.kind === "relic");
@@ -1874,15 +1877,13 @@ function transformMound() {
   from.splice(from.indexOf(relic), 1);
   M.splice(M.length - k * MOUND_STEP);
   for (let i = 0; i < k; i++) {
-    const kinds = ["item", ...["pet", "mount"].filter((t) => ofLevel(t, 1).some((id) => !(ch[COMPANION[t].own] || []).includes(id)))];
-    const kind = kinds[Math.floor(Math.random() * kinds.length)];
+    const kind = E.pick(["item", "pet", "mount"]);
     if (kind === "item") {
       const it = E.makeTopItem("mitico", ch.level + 2);
       const where = stow(it) || (ch.inv.push(it), "a tu bolsa");
       celebrate({ mound: true, it, where, i, n: k });
     } else {
-      const C = COMPANION[kind], own = (ch[C.own] ||= []), fresh = ofLevel(kind, 1).filter((id) => !own.includes(id));
-      const id = fresh[Math.floor(Math.random() * fresh.length)];
+      const id = E.pick(ofLevel(kind, moundLevel(kind)));
       addAnimal(kind, id);
       celebrate({ mound: true, companion: kind, id, i, n: k });
     }
@@ -4754,7 +4755,7 @@ function kill(m) {
   for (const it of items) markUnid(it); // unless you've identified one just like it before
   m.drops = items;
   logDrops(items, m);
-  if (items.some((it) => it.kind === "relic")) addLog(`<b style="color:${RARITY.relic.color}">¡Un Transformador del montón!</b> Cae muy rara vez: en la aldea, en el Montón, convierte cada ${MOUND_STEP} gemas perfectas en un mítico, una mascota o una montura.`, "good");
+  if (items.some((it) => it.kind === "relic")) addLog(`<b style="color:${RARITY.relic.color}">¡Un Transformador del montón!</b> Cae muy rara vez: en la aldea, en el Montón, convierte cada ${MOUND_STEP} gemas perfectas en un mítico, o en una mascota o una montura de nivel alto.`, "good");
   F.ground.items.push(...items);
   addLog(`Derrotas a <span class="n-${m.tier}">${esc(m.mask || m.name)}</span>.`, "kill");
   if (m.tier === "boss" && F.boss && m.kind in BOSSES) bossFalls(F, m);
