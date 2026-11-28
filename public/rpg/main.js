@@ -3436,8 +3436,7 @@ function showDice(r) {
     burst(color, top ? 60 : 30);
     rain(color, top ? 90 : 45);
     if (top) setTimeout(() => box.isConnected && burst("#f0d25c", 40), 500);
-    if (r.gold) sfx.coin(); else sfx.drop(r.item.rarity);
-    sfx.jackpot(top);
+    sfx.prize(r.gold ? "gold" : r.item.rarity); // its own sound per rarity, louder the rarer
     const me = $("#me");
     if (me && (top || r.kind === "item")) FX.beam(stage, FX.pointOn(me, stage, 0.5, 0.9), color, top ? 2600 : 1600);
     if (top) FX.shake(stage);
