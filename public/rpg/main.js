@@ -401,12 +401,25 @@ function buildQueue(slot = {}) {
   // opening lines while the later ones go unheard
   const M = mastery();
   const rank = (e) => (exMastered(e) || lineMastered(e.si) ? 2 : M[exKey(e)] != null ? 1 : 0);
-  if (fight || scoreKind() !== "cloze") return bossMix([0, 1, 2].flatMap((r) => all.filter((e) => rank(e) === r)), fight);
   // filling the gaps: each one's second pass, other words missing, two exercises after its first
-  const both = [];
-  all.forEach((e, k) => { both.push(e); if (k >= 2 && hasSecond(all[k - 2])) both.push({ ...all[k - 2], v: 1 }); });
-  for (const e of all.slice(-2)) if (hasSecond(e)) both.push({ ...e, v: 1 });
-  return bossMix([0, 1, 2].flatMap((r) => both.filter((e) => rank(e) === r)), fight);
+  const twice = (list) => {
+    if (fight || scoreKind() !== "cloze") return list;
+    const both = [];
+    list.forEach((e, k) => { both.push(e); if (k >= 2 && hasSecond(list[k - 2])) both.push({ ...list[k - 2], v: 1 }); });
+    for (const e of list.slice(-2)) if (hasSecond(e)) both.push({ ...e, v: 1 });
+    return both;
+  };
+  const own = twice(all), by = (list, r) => list.filter((e) => rank(e) === r);
+  // Before falling back on lines you've mastered, a fight borrows the rest of the zone's (this descent's)
+  // unmastered ones: the missed first, then the unheard. Otherwise, once a group's few open lines are done
+  // or resting, every fight of it is lines you already know (2026-11-28: half the fights of a cleared zone).
+  let borrowed = [];
+  if (!fight && !S.zone.dynamic && !S.zone.review) {
+    const mine = new Set(lines);
+    const other = zoneLines(S.zone, zp.depth || 0).filter((si) => !mine.has(si) && !S.T.segments[si].flagged && !lineMastered(si));
+    borrowed = twice(other.flatMap((si) => chunks(si, E.diffOf(ch).maxWords))).filter((e) => rank(e) < 2).map((e) => ({ ...e, borrowed: 1 }));
+  }
+  return bossMix([...by(own, 0), ...by(own, 1), ...by(borrowed, 1), ...by(borrowed, 0), ...by(own, 2)], fight);
 }
 // A zone's boss brings the lines of its stretch you haven't mastered: the ones you've never heard
 // (in story order) taking turns with the ones that have cost you most (weighted by how much they've
@@ -480,10 +493,13 @@ function bossMix(own, course) {
   out.misses = picked.length;
   return out;
 }
-// When each line (or chunk, or card) was last missed: it rests a while before coming back.
-const REST_MS = 5 * 60 * 1000;
+// When each line (or chunk, or card) was last missed: it rests a while before coming back, 5 minutes or
+// REST_LINES other lines answered, whichever comes first (missN: ch.stats.lines at the miss). Fights are
+// short, so 5 minutes alone left the last few open lines resting and the fights filled with known ones.
+const REST_MS = 5 * 60 * 1000, REST_LINES = 4;
 const missAt = () => ((ch.missAt ||= {})[S.ep] ||= {});
-const resting = (e) => Date.now() - (missAt()[exKey(e)] || 0) < REST_MS;
+const missN = () => ((ch.missN ||= {})[S.ep] ||= {});
+const resting = (e) => { const k = exKey(e); return Date.now() - (missAt()[k] || 0) < REST_MS && !(ch.stats.lines - (missN()[k] ?? -1e9) >= REST_LINES); };
 const exWords = () => (S.F.ex.card ? S.F.ex.card.words : S.T.segments[S.F.si].words.slice(S.F.ex.a, S.F.ex.b));
 const exText = () => exWords().map((w) => w.w).join(" ");
 
@@ -2933,12 +2949,15 @@ function renderGroupMastery() {
   // an exercise counts as done if you got it 100%, or its whole line is mastered some other way
   // (whole, or in other-sized chunks from another difficulty)
   const done = (e) => exMastered(e) || lineMastered(e.si);
-  const n = F.queue.length, m = F.queue.filter(done).length;
-  const lines = new Set(F.queue.map((e) => e.si)).size;
+  // the group's own exercises (the ones borrowed from the rest of the zone aren't counted here)
+  const Q = F.queue.filter((e) => !e.borrowed);
+  const n = Q.length, m = Q.filter(done).length;
+  const lines = new Set(Q.map((e) => e.si)).size;
   const M = mastery();
-  const twice = F.queue.some((e) => e.v);
+  const twice = Q.some((e) => e.v);
   el.innerHTML = `${lines} ${lines === 1 ? "frase" : "frases"}${twice ? `, dos veces con otros huecos: ${n} ejercicios` : n > lines ? ` en ${n} trozos` : ""} · dominad${n > lines ? "os" : "as"}${S.T.zones ? "" : scoreKind() === "cloze" ? " con huecos" : " al dictado"} ${m}/${n} ` +
-    F.queue.map((e) => `<i class="pip ${done(e) ? "on" : M[exKey(e)] != null ? "seen" : ""} ${e === F.ex ? "cur" : ""}" data-pip="${done(e) ? "Dominada" : M[exKey(e)] != null ? `Tu mejor: ${Math.round(M[exKey(e)] * 100)}%` : "Aún no la has oído"}${e.v ? " (segunda vez, otros huecos)" : ""}${e.back ? " · traída por el jefe" : ""}"></i>`).join("");
+    Q.map((e) => `<i class="pip ${done(e) ? "on" : M[exKey(e)] != null ? "seen" : ""} ${e === F.ex ? "cur" : ""}" data-pip="${done(e) ? "Dominada" : M[exKey(e)] != null ? `Tu mejor: ${Math.round(M[exKey(e)] * 100)}%` : "Aún no la has oído"}${e.v ? " (segunda vez, otros huecos)" : ""}${e.back ? " · traída por el jefe" : ""}"></i>`).join("") +
+    (F.ex?.borrowed ? ` <span class="borrowed" title="Este grupo ya no tiene frases que te falten ahora; esta es de otro grupo de la zona, de las que aún no dominas.">frase de otro grupo</span>` : "");
 }
 function renderMe() {
   const el = $("#me");
@@ -4037,7 +4056,7 @@ function resolveAttack(r, acc, perfectFirst) {
   // a course fight ends when she knows every one of its lines, no sooner and no later
   const course = !F.review && S.zone?.fights;
   if (!F.review && acc >= 1) (F.known ||= []).includes(exKey(F.ex)) || F.known.push(exKey(F.ex));
-  if (!F.review) { if (acc < 1) missAt()[exKey(F.ex)] = Date.now(); else delete missAt()[exKey(F.ex)]; }
+  if (!F.review) { const k = exKey(F.ex); if (acc < 1) { missAt()[k] = Date.now(); missN()[k] = ch.stats.lines; } else { delete missAt()[k]; delete missN()[k]; } }
   if (!F.review && !course && F.enc.boss && acc < 1 && !(F.thrown ||= []).includes(exKey(F.ex))) { F.thrown.push(exKey(F.ex)); (F.comeback ||= []).push({ e: F.ex, at: (F.turn || 0) + 4 }); }
   const left = course ? F.queue.filter((e) => !F.known?.includes(exKey(e))).length : 0;
 
