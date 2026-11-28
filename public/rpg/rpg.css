@@ -1510,6 +1510,12 @@ button.danger:hover:not([disabled]) { background: #4a1d14; }
   -webkit-mask: radial-gradient(circle, #000 10%, transparent 45%); mask: radial-gradient(circle, #000 10%, transparent 45%);
   animation: rays 9s linear infinite; }
 .diceshow.won .dice-rays { opacity: .45; animation-duration: 4s; }
+/* a win waits for you: it takes taps (Enter, or a tap, goes on) */
+.diceshow.won:not(.wincel):not(.closing) { pointer-events: auto; cursor: pointer; }
+.dice-go { margin-top: 10px; font-size: 14px; color: #e8dcc0; opacity: .85; animation: dgo 1.6s ease-in-out infinite; }
+.dice-go kbd { font: inherit; border: 1px solid currentColor; border-radius: 4px; padding: 0 5px; }
+@keyframes dgo { 50% { opacity: .45; } }
+@media (prefers-reduced-motion: reduce) { .dice-go { animation: none; } }
 .diceshow.jackpot .dice-rays { opacity: .7; animation-duration: 2s; background: repeating-conic-gradient(from 0deg, var(--pc) 0 7deg, transparent 7deg 12deg, rgba(255, 230, 140, .8) 12deg 18deg, transparent 18deg 24deg); }
 .diceshow.jackpot { animation: dshow-in .25s ease-out, flash .35s steps(2) 6; }
 @keyframes rays { to { transform: rotate(360deg); } }

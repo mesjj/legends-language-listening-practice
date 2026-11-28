@@ -3250,7 +3250,7 @@ function streakDice(F, kind = "racha") {
   const K = DICE_KIND[kind];
   const r = E.streakRoll(K.n(F), F.enc?.lvl || ch.level, stats(), E.diffOf(ch), isEasy());
   if (!r) return null;
-  r.kind2 = kind;
+  r.kind2 = kind; r.F = F;
   ch.stats.diceRolls = (ch.stats.diceRolls || 0) + 1;
   lineLog({ ev: "dice", kind, streak: K.n(F), roll: r.roll, need: r.need, win: !!r.win, prize: r.win ? (r.gold ? { gold: r.gold } : { rarity: r.item?.rarity, name: r.item ? E.itemName(r.item) : null }) : null });
   if (!r.win) return addLog(`${dieIco(kind)} ${K.name}: sale <b>${r.roll}</b>; ganabas con ${r.need === 1 ? "un 1" : `1 a ${r.need}`} (${r.need}% de probabilidad). Sin premio.`, "dice"), r;
@@ -3343,11 +3343,13 @@ function celebrateWin(opts, retry) {
 const dieIco = (kind = "racha") => `<i class="die-ico${kind === "oido" ? " ear" : ""}" aria-hidden="true"></i>`;
 // Two percentile dice tumble and land; on a win, the gold prize die (a d20) rolls too, and the prize shows.
 const pendingDice = new Set(); // rolls waiting for another show to end (they go before a victory celebration)
-function showDice(r) {
+function showDice(r, fast = false) {
   const stage = $(".stage");
-  if (!stage) return;
+  if (!stage) return void diceGate.delete(r);
   // one show at a time: the dice wait for a boss's finisher or a victory celebration to end
-  if (document.querySelector(".bossleap, .wincel")) { pendingDice.add(r); return void setTimeout(() => showDice(r), 250); }
+  // (skipped with Enter, they don't wait)
+  if (!fast && !r.fast && document.querySelector(".bossleap, .wincel")) { pendingDice.add(r); return void (r.showT = setTimeout(() => showDice(r, fast || r.fast), 250)); }
+  r.phase = "rolling";
   pendingDice.delete(r);
   // the dice take over the screen (a layer over everything that lets clicks and typing through);
   // both streaks can roll on the same line: their boxes sit side by side, the ear's dice in blue
@@ -3365,7 +3367,8 @@ function showDice(r) {
       <div class="dice-need">gana con ${r.need === 1 ? "un 1" : `1 a ${r.need}`}</div>
       <div class="dice-res"></div></div>`);
   kind === "oido" ? stack.append(box) : stack.prepend(box);
-  box._r = r;
+  box._r = r; r.box = box;
+  box._fast = () => { fast = true; }; // Enter while rolling: everything lands at once
   const rain = (color, n) => coinRain(show, color, n);
   // a burst of coins and sparkles out of the box
   const burst = (color, n) => {
@@ -3379,29 +3382,30 @@ function showDice(r) {
     }
   };
   const tumble = (el, faces, ms) => new Promise((ok) => {
-    if (FX.reduced()) return ok();
+    if (FX.reduced() || fast) { el.classList.add("landed"); return ok(); }
     const final = el.textContent, t0 = performance.now();
     el.classList.add("rolling");
     const tick = () => {
-      if (performance.now() - t0 >= ms) { el.textContent = final; el.classList.remove("rolling"); el.classList.add("landed"); return ok(); }
+      if (fast || performance.now() - t0 >= ms) { el.textContent = final; el.classList.remove("rolling"); el.classList.add("landed"); return ok(); }
       el.textContent = faces[Math.floor(Math.random() * faces.length)];
       setTimeout(tick, 55);
     };
     tick();
   });
   const res = box.querySelector(".dice-res");
-  sfx.dice();
-  setTimeout(() => sfx.dice(), 380);
+  if (!fast) { sfx.dice(); setTimeout(() => !fast && sfx.dice(), 380); }
   const [a, b] = box.querySelectorAll(".d10");
   Promise.all([tumble(a, ["00", "10", "20", "30", "40", "50", "60", "70", "80", "90"], 850), tumble(b, "0123456789".split(""), 1050)]).then(async () => {
     if (!box.isConnected) return;
     sfx.diceLand();
     if (!r.win) {
+      // a miss lets you go on as soon as it lands
       res.innerHTML = `Sacas <b>${r.roll}</b>`;
       box.classList.add("lost");
       sfx.diceLose();
-      setTimeout(() => { box.classList.add("out"); if (stack.children.length === 1) show.classList.add("out"); }, 700);
-      setTimeout(() => done(box), 1050);
+      diceGate.delete(r);
+      setTimeout(() => { box.classList.add("out"); if (stack.children.length === 1) show.classList.add("out"); }, fast ? 450 : 700);
+      setTimeout(() => done(box), fast ? 800 : 1050);
       return;
     }
     res.innerHTML = `<b>¡${r.roll}!</b> Premio…`;
@@ -3418,10 +3422,11 @@ function showDice(r) {
     const row = box.querySelector(".dice-row.prize");
     row.append(d20);
     if (r.bonus) row.append(h(`<span class="dice-bonus">+${r.bonus} <small>${kind === "oido" ? "oído" : "racha"}</small></span>`));
-    sfx.dice();
+    if (!fast) sfx.dice();
     await tumble(d20, Array.from({ length: 20 }, (_, i) => String(i + 1)), 900);
     if (!box.isConnected) return;
     r.grant?.(); // now it's yours to see: purse, bag, log
+    r.phase = "won"; r.revealAt = Date.now();
     const top = r.kind === "mitico" || r.kind === "legendario" || r.kind === "ancestral";
     const color = r.gold ? "#f0d25c" : E.itemColor(r.item);
     res.innerHTML = `<b class="dice-total">${r.total}</b> <span style="color:${color}">${r.gold ? `${r.gold} de oro` : esc(r.label.replace(/^un[a]? /, "").replace(/^./, (c) => c.toUpperCase()))}</span>`;
@@ -3441,31 +3446,48 @@ function showDice(r) {
     const me = $("#me");
     if (me && (top || r.kind === "item")) FX.beam(stage, FX.pointOn(me, stage, 0.5, 0.9), color, top ? 2600 : 1600);
     if (top) FX.shake(stage);
-    // the prize stays a while; less if a victory is waiting to be celebrated (it marks the show "hurry")
-    // (an item stays longer, so its name can be read)
-    const t0 = Date.now(), hold = top ? 4800 : r.item ? 4200 : 3000, quick = r.item ? 2800 : 1500;
-    const wait = () => {
-      if (!box.isConnected) return;
-      const t = Date.now() - t0;
-      if (t < hold && !(show.classList.contains("hurry") && t > quick)) return void setTimeout(wait, 100);
-      box.classList.add("out"); if (stack.children.length === 1) show.classList.add("out");
-      setTimeout(() => done(box), 500);
-    };
-    setTimeout(wait, 100);
+    // the prize stays until you go on: Enter, or a tap on it (or on the next-line button)
+    if (!box.querySelector(".dice-go")) box.append(h(`<div class="dice-go">${touch() ? "Toca para seguir" : "<kbd>Enter</kbd> para seguir"}</div>`));
   });
 }
-// A win on screen: Enter (or Escape) closes it, and doesn't reach the line underneath. The prize is
-// already yours. A miss, or dice still rolling, let keys through as before.
+// The dice block the way on: from the answer until they land (a miss), or until a win has been seen and
+// let go. diceGate: the rolls still in the way (phase "due" before they show, "rolling", "won").
+// diceEnter() is what Enter (or the next-line button, or a tap on a win) does while they're there:
+// dice due or rolling land at once and show their numbers; a win shown closes (not in its first moment,
+// so the same press can't both reveal and close it). Returns true if the dice took the press.
+const diceGate = new Set();
+function diceEnter() {
+  // stale rolls never hold the way: another fight's, or a box no longer on screen
+  for (const r of [...diceGate]) if (r.F !== S.F || (r.phase !== "due" && !r.box?.isConnected)) { diceGate.delete(r); r.grant?.(); }
+  if (!diceGate.size) return false;
+  const moving = [...diceGate].filter((r) => r.phase !== "won");
+  if (moving.length) {
+    for (const r of moving) {
+      r.fast = true;
+      if (r.phase === "due") { clearTimeout(r.showT); showDice(r, true); } else r.box?._fast();
+    }
+    return true;
+  }
+  if ([...diceGate].some((r) => Date.now() - r.revealAt < 350)) return true;
+  const show = document.querySelector(".diceshow.won:not(.wincel):not(.closing)");
+  for (const r of diceGate) r.grant?.();
+  diceGate.clear();
+  if (show) { show.classList.add("closing", "out"); hush(); setTimeout(() => show.remove(), 350); }
+  return true;
+}
 document.addEventListener("keydown", (e) => {
   if (e.key !== "Enter" && e.key !== "Escape") return;
-  const show = document.querySelector(".diceshow.won:not(.wincel):not(.closing)");
-  if (!show) return;
+  if (document.querySelector(".dialog")) return;
+  if (!diceGate.size && !document.querySelector(".diceshow.won:not(.wincel):not(.closing)")) return;
   e.preventDefault(); e.stopImmediatePropagation();
-  show.querySelectorAll(".dicebox").forEach((b) => b._r?.grant?.()); // closed early: the prize is given now
-  show.classList.add("closing", "out");
-  hush();
-  setTimeout(() => show.remove(), 350);
+  if (e.repeat) return;
+  if (!diceEnter()) { // a win left over without a roll behind it: just close it
+    const show = document.querySelector(".diceshow.won:not(.wincel):not(.closing)");
+    show?.classList.add("closing", "out"); setTimeout(() => show?.remove(), 350);
+  }
 }, true);
+// a tap (or click) on a win on screen is the same as Enter
+document.addEventListener("click", (e) => { if (e.target.closest(".diceshow.won:not(.wincel)")) diceEnter(); });
 function renderCombo() {
   const c = S.F.combo, L = ch.streakLost;
   // a broken streak on its way back: a glowing badge, a dot per perfect line (the newest pops, the next blinks)
@@ -4238,8 +4260,11 @@ function resolveAttack(r, acc, perfectFirst) {
     return round.then(() => { if (S.F === F) die(r, acc); });
   }
   F.goodLoot = 1; F.freshLoot = 1;
-  if (dice) setTimeout(() => { if (S.F === F) showDice(dice); }, FX.reduced() ? 0 : 700);
-  if (earDice) setTimeout(() => { if (S.F === F) showDice(earDice); }, FX.reduced() ? 0 : dice ? 1000 : 700);
+  for (const [d, ms] of [[dice, 700], [earDice, dice ? 1000 : 700]]) {
+    if (!d) continue;
+    d.phase = "due"; diceGate.add(d);
+    d.showT = setTimeout(() => { if (S.F === F) showDice(d); else diceGate.delete(d); }, FX.reduced() ? 0 : ms);
+  }
   if (F.boss?.dealPending) round.then(() => setTimeout(() => offerDeal(F), 300));
   showResult(r, acc, hit);
 }
@@ -4848,6 +4873,7 @@ function showResult(r, acc, hit) {
 function afterResult() {
   const F = S.F;
   if (!F || F.over) return;
+  if (diceEnter()) return; // the dice first
   if (F.review && afterAnswer(afterResult)) return;
   if (F.review && !cardsLeft()) return repasoDone();
   if (alive(F).length) return nextExercise();
@@ -6133,4 +6159,4 @@ async function quickStart() {
 }
 
 // for debugging in the console
-window.leyendas = { S, get ch() { return ch; }, E, socket, toAlembic, tooltipHtml2: (it) => tooltipHtml(it), showDice, streakDice, tooltipHtml, zoneLines, exKey, chunks, renderMap, renderFight, perfectMap, checkCompanions, epPerfect, renderMe, renderTown, wanted, isUpgrade, victory, powerWith, stats, zoneBoss, restartEpisode, enterEncrucijada, identify, applyZonePicks, rating: { RT, seedRating, heardOf, rateShow, rateClip, get wordfreq() { return wordfreq; }, episodeDifficulty, startChallenge, endChallenge, challengeCands, renderOido } };
+window.leyendas = { S, get ch() { return ch; }, E, socket, diceGate, diceEnter, toAlembic, tooltipHtml2: (it) => tooltipHtml(it), showDice, streakDice, tooltipHtml, zoneLines, exKey, chunks, renderMap, renderFight, perfectMap, checkCompanions, epPerfect, renderMe, renderTown, wanted, isUpgrade, victory, powerWith, stats, zoneBoss, restartEpisode, enterEncrucijada, identify, applyZonePicks, rating: { RT, seedRating, heardOf, rateShow, rateClip, get wordfreq() { return wordfreq; }, episodeDifficulty, startChallenge, endChallenge, challengeCands, renderOido } };
