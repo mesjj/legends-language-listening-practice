@@ -242,8 +242,6 @@ async function loadEpisode(id) {
   S.base = S.T.segments.map((s, i) => (playable({ ...s, flagged: undefined }) ? i : -1)).filter((i) => i >= 0);
   useEpisodeZones(); save();
   audio.src = `media/${encodeURIComponent(id)}/audio.mp3`;
-  $("#listenLink").href = `./?ep=${encodeURIComponent(id)}`;
-  $("#dictLink").href = `play.html?ep=${encodeURIComponent(id)}`;
 }
 // ---------- fixed passages ----------
 // Each zone is a fixed stretch of the episode: every group has the same 6 lines and the boss
