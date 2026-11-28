@@ -1501,6 +1501,20 @@ function dropTally() {
 const recentErrors = [];
 addEventListener("error", (e) => { recentErrors.push({ t: Date.now(), msg: String(e.message), at: `${e.filename}:${e.lineno}:${e.colno}`, stack: e.error?.stack?.slice(0, 1500) }); if (recentErrors.length > 30) recentErrors.shift(); });
 addEventListener("unhandledrejection", (e) => { recentErrors.push({ t: Date.now(), msg: String(e.reason?.message || e.reason), stack: e.reason?.stack?.slice(0, 1500) }); if (recentErrors.length > 30) recentErrors.shift(); });
+// How heavy the page is, once a minute for the last 3 hours: to see what builds up in a long session.
+// longMs: time the page was busy in tasks over 50 ms that minute; nodes: elements in the page (and in
+// memory, detached ones included, where the browser says); anims: looping animations running.
+const perfLog = [];
+let longMs = 0, longN = 0, longMax = 0;
+try { new PerformanceObserver((l) => { for (const e of l.getEntries()) { longMs += e.duration; longN++; longMax = Math.max(longMax, e.duration); } }).observe({ type: "longtask", buffered: false }); } catch { /* not in this browser */ }
+setInterval(() => {
+  perfLog.push({ t: Date.now(), view: S.view, zone: S.zone?.id ?? null, hidden: document.hidden, focus: document.hasFocus(),
+    longMs: Math.round(longMs), longN, longMax: Math.round(longMax), nodes: document.getElementsByTagName("*").length,
+    anims: document.getAnimations().filter((a) => a.effect?.getTiming().iterations === Infinity).length,
+    heapMB: performance.memory ? Math.round(performance.memory.usedJSHeapSize / 1e6) : null, music: MUSIC.isOn(), calm: document.body.classList.contains("calm") });
+  if (perfLog.length > 180) perfLog.shift();
+  longMs = longN = longMax = 0;
+}, 60000);
 function lootOdds(st, D, N0 = 20000) {
   // per piece of gear from an ordinary monster / a champion / a boss, with your magic find and difficulty
   const out = {};
@@ -1526,6 +1540,7 @@ function exportDebug() {
     lootOdds: lootOdds(st, D),
     history: ch.stats, zones: ch.zones, zoneRewards: ch.zoneRewards,
     errors: recentErrors,
+    perf: { since: perfLog[0]?.t ?? null, minutes: perfLog },
   };
   const blob = new Blob([JSON.stringify(data, null, 1)], { type: "application/json" });
   const a = document.createElement("a"), d = new Date(), pad = (n) => String(n).padStart(2, "0");
@@ -5130,6 +5145,26 @@ Object.defineProperty(E.opts, "setLevel", { get: setLevel });
 const calmOn = () => localStorage.getItem("rpgCalm") === "1";
 const applyCalm = () => document.body.classList.toggle("calm", calmOn());
 applyCalm();
+// Looping animations (the scenes' weather, the village's fires, the target's ring, a boss's aura) move
+// LOOP_FPS times a second instead of at the screen's rate: any animation that runs makes the browser draw
+// the whole window again every frame, 120 times a second on a 120 Hz screen. They're paused, and moved on
+// by hand here. What only plays once (hits, numbers) and the dice and celebrations keep the full rate.
+// With the window in the background for 10 s they stop altogether.
+const LOOP_FPS = 24, LOOP_FULL = ".diceshow, .wincel, .bossleap, .bossintro, .cheer";
+let loopLast = performance.now(), awaySince = null;
+setInterval(() => {
+  const now = performance.now(), dt = now - loopLast;
+  loopLast = now;
+  if (document.hidden) return;
+  awaySince = document.hasFocus() ? null : awaySince ?? now;
+  const frozen = awaySince != null && now - awaySince > 10000;
+  for (const a of document.getAnimations()) {
+    if (a.effect?.getTiming().iterations !== Infinity) continue;
+    if (a.effect.target?.closest?.(LOOP_FULL)) { if (a.playState === "paused") a.play(); continue; }
+    if (a.playState !== "paused") a.pause();
+    if (!frozen) a.currentTime = (a.currentTime || 0) + dt;
+  }
+}, 1000 / LOOP_FPS);
 function openOptions() {
   const box = ([k, name, col]) => `<label class="pickopt"><input type="checkbox" data-pick="${k}" ${ch.pickup?.[k] === false ? "" : "checked"}><span style="color:${col}">${esc(name)}</span></label>`;
   const d = dialog(`<h3>Opciones</h3>

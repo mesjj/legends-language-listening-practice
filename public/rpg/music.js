@@ -233,6 +233,9 @@ function tick() {
   if (!ctx || !cur) return;
   duck.gain.setTargetAtTime(busy() ? DUCKED : 1, ctx.currentTime, 0.25);
   if (ctx.state !== "running") { cur.at = ctx.currentTime + 0.15; return; }
+  // the timer was held back (a tab in the background runs it once a minute): skip what was missed instead
+  // of playing every missed note at once
+  if (cur.at < ctx.currentTime - 0.1) { const k = Math.ceil((ctx.currentTime + 0.05 - cur.at) / cur.T.step); cur.step += k; cur.at += k * cur.T.step; }
   while (cur.at < ctx.currentTime + 0.25) { play(cur, cur.step, cur.at); cur.step++; cur.at += cur.T.step; }
 }
 const LOOP_BARS = 32;
