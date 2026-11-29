@@ -48,6 +48,13 @@ function toast(msg, cls = "", ms = 2400) {
 const icon = (name, color, cls = "") =>
   `<i class="ico ${cls}" style="-webkit-mask-image:url(rpg/icons/${name}.svg);mask-image:url(rpg/icons/${name}.svg);background:${color}"></i>`;
 // still: without the glow filter (for long lists, where many filters make scrolling stutter)
+// an item you can't wear yet: red stripes edged in grey over its own background (a red tint looked like a legendary's) and what's missing
+function noreqMark(it) {
+  const lvl = E.itemLevelReq(it), req = BASE[it.base]?.req || {}, st = E.charStats(ch);
+  const why = ch.level < lvl ? `Nv ${lvl}` : st.str < (req.str || 0) ? "Fue" : st.dex < (req.dex || 0) ? "Des" : "";
+  const tip = ch.level < lvl ? `Necesitas nivel ${lvl}` : why === "Fue" ? `Necesitas ${req.str} de fuerza` : why === "Des" ? `Necesitas ${req.dex} de destreza` : "No cumples los requisitos";
+  return `<span class="noreq" title="${tip}">${why ? `<b>${why}</b>` : ""}</span>`;
+}
 const itemIco = (it, still = false) => (it.kind === "relic" ? `<span class="ico relic-ico" aria-hidden="true"><i></i></span>` : itemIconSvg(it, "", { still }) || icon(E.itemIcon(it), E.itemColor(it)));
 // what fills a socket: a gem or a runa
 const sockColor = (g) => (g.runa ? RUNA_TIERS[RUNA[g.runa].tier].color : GEMS[g.gem].shades?.[g.grade] || GEMS[g.gem].color);
@@ -1625,7 +1632,7 @@ function grid(list, size) {
   // never hide anything: a bag that somehow holds more than it should shows the extra too
   for (let i = 0; i < Math.max(size, list.length); i++) {
     const it = list[i];
-    out += it ? `<button class="cell item r-${it.rarity}" data-id="${it.id}">${itemIco(it)}${shirtMark(it)}${it.sockets ? `<span class="sock">${it.gems.length}/${it.sockets}</span>` : ""}${!it.kind && !E.canEquip(ch, it) ? `<span class="noreq"></span>` : ""}</button>` : `<span class="cell"></span>`;
+    out += it ? `<button class="cell item r-${it.rarity}" data-id="${it.id}">${itemIco(it)}${shirtMark(it)}${it.sockets ? `<span class="sock">${it.gems.length}/${it.sockets}</span>` : ""}${!it.kind && !E.canEquip(ch, it) ? noreqMark(it) : ""}</button>` : `<span class="cell"></span>`;
   }
   return out;
 }
@@ -3410,11 +3417,14 @@ function countToday() {
 // ---------- the streak dice (E.streakRoll) ----------
 // Rolled when the line is answered; the dice play out over the stage a moment later, and the prize (gold
 // to your purse, the thing to your bag, or the stash, or the ground) is given when they reveal it (r.grant).
-// Two streaks roll their own dice: the streak (perfect lines) and the ear streak (perfect lines heard only once).
-const DICE_KIND = { racha: { name: "Dados de la racha", n: (F) => F.combo }, oido: { name: "Dados de oído", n: (F) => F.ear } };
+// Three streaks roll their own dice: the streak (perfect lines), the ear streak (perfect lines heard only once)
+// and the subjunctive streak (subjunctive verbs in the episode's lines written right, in a row: ch.subjStreak),
+// which rolls from its first verb at better odds (E.subjDiceChance).
+const DICE_KIND = { racha: { name: "Dados de la racha", n: (F) => F.combo }, oido: { name: "Dados de oído", n: (F) => F.ear }, subj: { name: "Dados del subjuntivo", n: () => ch.subjStreak || 0, odds: E.subjDiceChance } };
+const DICE_CLS = { oido: " ear", subj: " subj" };
 function streakDice(F, kind = "racha") {
   const K = DICE_KIND[kind];
-  const r = E.streakRoll(K.n(F), F.enc?.lvl || ch.level, stats(), E.diffOf(ch), isEasy());
+  const r = E.streakRoll(K.n(F), F.enc?.lvl || ch.level, stats(), E.diffOf(ch), isEasy(), K.odds);
   if (!r) return null;
   r.kind2 = kind; r.F = F;
   ch.stats.diceRolls = (ch.stats.diceRolls || 0) + 1;
@@ -3506,7 +3516,7 @@ function celebrateWin(opts, retry) {
   setTimeout(() => layer.remove(), stay + 500);
   if (animal) celebrateWin.animalT = setTimeout(animalCheer, stay + 500);
 }
-const dieIco = (kind = "racha") => `<i class="die-ico${kind === "oido" ? " ear" : ""}" aria-hidden="true"></i>`;
+const dieIco = (kind = "racha") => `<i class="die-ico${DICE_CLS[kind] || ""}" aria-hidden="true"></i>`;
 // Two percentile dice tumble and land; on a win, the gold prize die (a d20) rolls too, and the prize shows.
 const pendingDice = new Set(); // rolls waiting for another show to end (they go before a victory celebration)
 function showDice(r, fast = false) {
@@ -3527,12 +3537,12 @@ function showDice(r, fast = false) {
   show.classList.remove("out");
   const done = (box) => { box.remove(); if (!stack.children.length) show.remove(); };
   const tens = (v) => String(Math.floor((v % 100) / 10)) + "0", ones = (v) => String(v % 10);
-  const box = h(`<div class="dicebox${kind === "oido" ? " ear" : ""}" data-kind="${kind}"><i class="dice-bulbs" aria-hidden="true"></i>
-      <div class="dice-kind">${kind === "oido" ? "Dados de oído" : "Dados de la racha"}</div>
+  const box = h(`<div class="dicebox${DICE_CLS[kind] || ""}" data-kind="${kind}"><i class="dice-bulbs" aria-hidden="true"></i>
+      <div class="dice-kind">${DICE_KIND[kind].name}</div>
       <div class="dice-row"><span class="die d10" data-v="${tens(r.roll)}">${tens(r.roll)}</span><span class="die d10" data-v="${ones(r.roll)}">${ones(r.roll)}</span></div>
       <div class="dice-need">gana con ${r.need === 1 ? "un 1" : `1 a ${r.need}`}</div>
       <div class="dice-res"></div></div>`);
-  kind === "oido" ? stack.append(box) : stack.prepend(box);
+  kind === "racha" ? stack.prepend(box) : stack.append(box);
   box._r = r; r.box = box;
   box._fast = () => { fast = true; }; // Enter while rolling: everything lands at once
   const rain = (color, n) => coinRain(show, color, n);
@@ -3587,7 +3597,7 @@ function showDice(r, fast = false) {
     box.querySelector(".dice-need").after(h(`<div class="dice-row prize"></div>`));
     const row = box.querySelector(".dice-row.prize");
     row.append(d20);
-    if (r.bonus) row.append(h(`<span class="dice-bonus">+${r.bonus} <small>${kind === "oido" ? "oído" : "racha"}</small></span>`));
+    if (r.bonus) row.append(h(`<span class="dice-bonus">+${r.bonus} <small>${{ oido: "oído", subj: "subjuntivo" }[kind] || "racha"}</small></span>`));
     if (!fast) sfx.dice();
     await tumble(d20, Array.from({ length: 20 }, (_, i) => String(i + 1)), 900);
     if (!box.isConnected) return;
@@ -3670,12 +3680,27 @@ function renderCombo() {
   el.innerHTML += c ? `Racha <b>×${(1 + 0.1 * Math.min(c, 10)).toFixed(1)}</b> <span class="dim">(${c})</span>${next ? ` <span class="luck" title="Los dados de la racha: la próxima frase perfecta tira un número del 1 al 100 y gana un premio con ${next === 1 ? "un 1" : `1 a ${next}`}, un ${next}% de probabilidad (dado de premio +${E.prizeBonus(c + 1)}).">${dieIco()} ${next}%</span>` : ""}` : "";
   el.innerHTML += earBadge();
 }
-// the ear streak: perfect lines in a row heard only once (no replay, no slow play, no hint)
+// the ear streak: perfect lines in a row heard only once (no replay, no slow play, no hint);
+// and after it, the subjunctive streak
 function earBadge() {
   const e = S.F.ear || 0;
-  if (!e) return "";
+  if (!e) return subjBadge();
   const next = E.diceChance(e + 1);
-  return ` <span class="earstreak" title="Racha de oído: frases perfectas seguidas escuchándolas una sola vez (sin repetir, sin cámara lenta, sin pistas). Desde ${E.DICE_FROM} tira sus propios dados${next ? `: la próxima gana con ${next === 1 ? "un 1" : `1 a ${next}`}, un ${next}% (dado de premio +${E.prizeBonus(e + 1)})` : ""}.">Oído <b>${e}</b>${next ? ` ${dieIco("oido")} ${next}%` : ""}</span>`;
+  return ` <span class="earstreak" title="Racha de oído: frases perfectas seguidas escuchándolas una sola vez (sin repetir, sin cámara lenta, sin pistas). Desde ${E.DICE_FROM} tira sus propios dados${next ? `: la próxima gana con ${next === 1 ? "un 1" : `1 a ${next}`}, un ${next}% (dado de premio +${E.prizeBonus(e + 1)})` : ""}.">Oído <b>${e}</b>${next ? ` ${dieIco("oido")} ${next}%` : ""}</span>${subjBadge()}`;
+}
+// the subjunctive verbs an answer tested, as scored words ({ i, w, ok }); a tag whose word no longer
+// matches the line (it was edited since tagging) is dropped
+function subjTested(F, r) {
+  if (F.ex?.card || F.mode === "recall" || F.mode === "subj" || F.si == null || !S.T?.subj?.[F.si] || !r.words) return [];
+  const seg = S.T.segments[F.si], tags = S.T.subj[F.si], said = S.T.subjWords?.[F.si] || [];
+  const a = F.ex.a || 0, set = new Set(tags.filter((wi, k) => seg.words[wi] && (!said[k] || seg.words[wi].w === said[k])).map((wi) => wi - a));
+  return r.words.filter((x) => set.has(x.i) && !x.name);
+}
+function subjBadge() {
+  const n = ch.subjStreak || 0;
+  if (!n) return "";
+  const next = E.subjDiceChance(n + 1);
+  return ` <span class="subjstreak" title="Racha de subjuntivo: verbos en subjuntivo de las frases del episodio, escritos bien (con su tilde) uno tras otro. Cada uno tira sus propios dados, los violetas: el próximo gana con 1 a ${next}, un ${next}% (dado de premio +${E.prizeBonus(n + 1)}). Uno mal escrito la acaba; las frases sin subjuntivo no la tocan.">Subjuntivo <b>${n}</b>${next ? ` ${dieIco("subj")} ${next}%` : ""}</span>`;
 }
 // Element badges on monsters: what half of their hits are made of, and which resistance helps.
 const ELEMENTS = {
@@ -3936,7 +3961,7 @@ function nextExercise() {
   if (F.boss?.tangle > 0) F.boss.tangle--;
   F.plays = 0; F.slows = 0; F.paid = 0; F.paidCount = 0; F.freeListening = false; F.hinted = false; F.checked = false; F.explanation = "";
   // how things stood before this line, in case it gets flagged as not matching the audio
-  F.before = { life: ch.life, mana: ch.mana, combo: F.combo, ear: F.ear || 0, streakLost: ch.streakLost || 0, regainGot: ch.regainGot || 0, lines: ch.stats.lines, today: ch.days?.[dayKey()] ?? 0, perfect: ch.stats.perfect, boss: F.boss ? JSON.parse(JSON.stringify(F.boss)) : null };
+  F.before = { life: ch.life, mana: ch.mana, combo: F.combo, ear: F.ear || 0, subjStreak: ch.subjStreak || 0, streakLost: ch.streakLost || 0, regainGot: ch.regainGot || 0, lines: ch.stats.lines, today: ch.days?.[dayKey()] ?? 0, perfect: ch.stats.perfect, boss: F.boss ? JSON.parse(JSON.stringify(F.boss)) : null };
   save();
   setupExercise(false);
   logShown();
@@ -4338,6 +4363,24 @@ function resolveAttack(r, acc, perfectFirst) {
     }
     ch.earStreak = F.ear;
   }
+  // the subjunctive streak: the subjunctive verbs of the episode's line (transcript `subj`, scripts/find_subj.mjs)
+  // that this answer tested (every word in dictation, the gaps in a gap line): all right, it grows by one each
+  // and rolls its dice; one wrong (accent included) ends it. Lines without one leave it alone.
+  let subjDice = null;
+  const sw = subjTested(F, r);
+  if (sw.length) {
+    const bad = sw.filter((x) => !x.ok);
+    if (!bad.length) {
+      ch.subjStreak = (ch.subjStreak || 0) + sw.length;
+      ch.stats.bestSubj = Math.max(ch.stats.bestSubj || 0, ch.subjStreak);
+      addLog(`Subjuntivo: <b translate="no">${sw.map((x) => esc(x.w.replace(/[^\p{L}]/gu, ""))).join(", ")}</b>. Racha de subjuntivo: <b>${ch.subjStreak}</b>.`, "good");
+      subjDice = streakDice(F, "subj");
+    } else {
+      addLog(`Fallas el subjuntivo <b translate="no">${bad.map((x) => esc(x.w.replace(/[^\p{L}]/gu, ""))).join(", ")}</b>${ch.subjStreak ? `: se acaba tu racha de subjuntivo de ${ch.subjStreak}` : ""}.`, "bad");
+      ch.subjStreak = 0;
+    }
+  }
+
   if (F.combo === E.DICE_FROM && acc >= 1) addLog(`<b>¡Racha de ${E.DICE_FROM}!</b> Desde ahora cada frase perfecta tira los dados: sale un número del 1 al 100, y si es igual o menor que tu probabilidad de premio, ganas algo. Ahora es un ${E.diceChance(E.DICE_FROM)}% (solo gana un 1); sube 1 punto cada 2 frases perfectas, hasta un 15%, y con la racha mejora también el premio.`, "good");
 
   // their turn
@@ -4428,7 +4471,7 @@ function resolveAttack(r, acc, perfectFirst) {
     return round.then(() => { if (S.F === F) die(r, acc); });
   }
   F.goodLoot = 1; F.freshLoot = 1;
-  for (const [d, ms] of [[dice, 700], [earDice, dice ? 1000 : 700]]) {
+  for (const [d, ms] of [[dice, 700], [earDice, dice ? 1000 : 700], [subjDice, dice || earDice ? 1000 : 700]]) {
     if (!d) continue;
     d.phase = "due"; diceGate.add(d);
     d.showT = setTimeout(() => { if (S.F === F) showDice(d); else diceGate.delete(d); }, FX.reduced() ? 0 : ms);
@@ -5063,6 +5106,7 @@ async function flagCurrent() {
   ch.mana = Math.min(st.maxMana, Math.max(ch.mana, b.mana));
   F.combo = Math.max(F.combo, b.combo); ch.streak = F.combo;
   F.ear = Math.max(F.ear || 0, b.ear || 0); ch.earStreak = F.ear;
+  ch.subjStreak = Math.max(ch.subjStreak || 0, b.subjStreak || 0);
   if (b.combo >= F.combo) { ch.streakLost = b.streakLost; ch.regainGot = b.regainGot || 0; } // a flagged line didn't break anything
   ch.stats.lines = b.lines; ch.stats.perfect = b.perfect;
   if (b.today != null && ch.days) ch.days[dayKey()] = b.today;
@@ -5385,7 +5429,7 @@ function pickUp(id, quiet) {
 
 function die(r, acc) {
   logFightEnd("died");
-  ch.streak = 0; ch.streakLost = 0; ch.regainGot = 0; ch.earStreak = 0;
+  ch.streak = 0; ch.streakLost = 0; ch.regainGot = 0; ch.earStreak = 0; ch.subjStreak = 0;
   stopAll();
   // keep the phrase that finished you off, to look at on the death screen
   const F = S.F;

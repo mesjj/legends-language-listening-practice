@@ -736,8 +736,11 @@ export const PRIZES = [ // [lowest total, kind, what it's called]
   [24, "mitico", "un objeto mítico"], [22, "legendario", "un objeto legendario"], [20, "ancestral", "un objeto ancestral"],
   [16, "item", "un objeto raro o mejor"], [11, "gem", "una gema"], [1, "gold", "una bolsa de oro"],
 ];
-export function streakRoll(n, lvl, st, D = DIFFICULTY.medio, easy = false) {
-  const need = diceChance(n);
+// the subjunctive streak's dice (Leyendas, main.js): subjunctive verbs are rare in a line, so they roll from the first one,
+// at better odds: 5%, two points more per verb, at most 30%
+export const subjDiceChance = (n) => (n < 1 ? 0 : Math.min(30, 5 + 2 * (n - 1)));
+export function streakRoll(n, lvl, st, D = DIFFICULTY.medio, easy = false, odds = diceChance) {
+  const need = odds(n);
   if (!need) return null;
   const roll = 1 + Math.floor(Math.random() * 100);
   const out = { n, need, roll, win: roll <= need };

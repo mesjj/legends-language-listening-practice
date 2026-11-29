@@ -5427,4 +5427,10 @@
 "Tiempo de juego, los últimos 14 días":"Play time, last 14 days",
 "Tiempo de juego":"Play time",
 "Cuenta mientras juegas de verdad: con el juego a la vista y habiendo tocado algo en los últimos 2 minutos, o con una frase sonando. Desde el {0}{1}.":"Counts while you're really playing: with the game in view and something touched in the last 2 minutes, or with a line playing. Since {0}{1}.",
-"Tiempo":"Time"}
+"Tiempo":"Time",
+"Dados del subjuntivo":"Subjunctive Dice",
+"Racha de subjuntivo: verbos en subjuntivo de las frases del episodio, escritos bien (con su tilde) uno tras otro. Cada uno tira sus propios dados, los violetas: el próximo gana con 1 a {0}, un {1}% (dado de premio +{2}). Uno mal escrito la acaba; las frases sin subjuntivo no la tocan.":"Subjunctive streak: subjunctive verbs from the episode's lines, spelled correctly (accent included) one after another. Each one rolls its own dice, the purple ones: the next one wins on 1 to {0}, a {1}% chance (prize die +{2}). One misspelled ends it; lines without a subjunctive don't affect it.",
+"Subjuntivo":"Subjunctive",
+"Subjuntivo:":"Subjunctive:",
+"se acaba tu racha de subjuntivo de {0}":"your subjunctive streak of {0} ends",
+"Fallas el subjuntivo":"You miss the subjunctive"}
