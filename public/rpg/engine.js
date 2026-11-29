@@ -749,7 +749,7 @@ export function streakRoll(n, lvl, st, D = DIFFICULTY.medio, easy = false) {
   Object.assign(out, { face, bonus, total, kind, label });
   if (kind === "gold") out.gold = Math.round(D.gold * (200 + lvl * 60) * (1 + n / 10) * (0.8 + Math.random() * 0.4) * (1 + (st.gf || 0) / 100));
   else if (kind === "gem") out.item = makeGem(pick(Object.keys(GEMS)), Math.min(2, gemGrade(lvl) + 1));
-  else if (kind === "item") out.item = randomItem(lvl + 2, st.mf || 0, 5, null, D, 1, easy && label.includes("único") ? "unique" : chance(0.25) ? "unique" : chance(0.2) ? "set" : "rare");
+  else if (kind === "item") out.item = randomItem(lvl + 2, st.mf || 0, 5, null, D, 1, easy && label.includes("único") ? "unique" : chance(0.25) ? "unique" : chance(1 / 3) ? "set" : "rare"); // 25% unique, 25% set, 50% rare
   else out.item = randomItem(lvl + 2, st.mf || 0, 5, null, D, 1, kind);
   return out;
 }

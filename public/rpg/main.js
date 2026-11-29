@@ -3657,7 +3657,7 @@ document.addEventListener("click", (e) => { if (e.target.closest(".diceshow.won:
 function renderCombo() {
   const c = S.F.combo, L = ch.streakLost;
   // a broken streak on its way back: a glowing badge, a dot per perfect line (the newest pops, the next blinks)
-  const got = Math.min(c, REGAIN), popped = got > (S.F.regainShown || 0);
+  const got = Math.min(ch.regainGot || 0, REGAIN), popped = got > (S.F.regainShown || 0);
   S.F.regainShown = L ? got : 0;
   const dots = Array.from({ length: REGAIN }, (_, i) => `<i class="rdot${i < got ? " on" : i === got ? " next" : ""}${popped && i === got - 1 ? " pop" : ""}"></i>`).join("");
   const back = L ? ` <span class="regain" title="Fallaste con una racha de ${L}. ${REGAIN} aciertos seguidos la recuperan (más esos ${REGAIN}); otro fallo y se pierde."><span class="rlabel">Recupera tu racha de <b>${L}</b></span><span class="rdots">${dots}</span><b class="rcount">${got}/${REGAIN}</b></span>` : "";
@@ -3836,7 +3836,7 @@ function hitBanner(stage, me, tEl, hit, combo) {
       ${combo >= 2 ? `<span class="hb-streak">${combo} seguidas</span>` : ""}
       ${typeChips(hit.landed || hit.parts, "out", hit.notes, shown)}
       ${sub ? `<span class="hb-sub">${sub}</span>` : ""}
-      ${ch.streakLost ? `<span class="hb-regain">Recuperando ${ch.streakLost} · ${Math.min(combo, REGAIN)}/${REGAIN}</span>` : S.F?.regainedAt && Date.now() - S.F.regainedAt < 1500 ? `<span class="hb-regain done">¡Racha recuperada!</span>` : ""}</div>`;
+      ${ch.streakLost ? `<span class="hb-regain">Recuperando ${ch.streakLost} · ${Math.min(ch.regainGot || 0, REGAIN)}/${REGAIN}</span>` : S.F?.regainedAt && Date.now() - S.F.regainedAt < 1500 ? `<span class="hb-regain done">¡Racha recuperada!</span>` : ""}</div>`;
   }
   stage.querySelectorAll(".hbwrap.out").forEach((n) => n.remove());
   const n = h(`<div class="hbwrap out">${html}</div>`);
@@ -3936,7 +3936,7 @@ function nextExercise() {
   if (F.boss?.tangle > 0) F.boss.tangle--;
   F.plays = 0; F.slows = 0; F.paid = 0; F.paidCount = 0; F.freeListening = false; F.hinted = false; F.checked = false; F.explanation = "";
   // how things stood before this line, in case it gets flagged as not matching the audio
-  F.before = { life: ch.life, mana: ch.mana, combo: F.combo, ear: F.ear || 0, streakLost: ch.streakLost || 0, lines: ch.stats.lines, today: ch.days?.[dayKey()] ?? 0, perfect: ch.stats.perfect, boss: F.boss ? JSON.parse(JSON.stringify(F.boss)) : null };
+  F.before = { life: ch.life, mana: ch.mana, combo: F.combo, ear: F.ear || 0, streakLost: ch.streakLost || 0, regainGot: ch.regainGot || 0, lines: ch.stats.lines, today: ch.days?.[dayKey()] ?? 0, perfect: ch.stats.perfect, boss: F.boss ? JSON.parse(JSON.stringify(F.boss)) : null };
   save();
   setupExercise(false);
   logShown();
@@ -4191,7 +4191,7 @@ function resolveAttack(r, acc, perfectFirst) {
   if (F.review) F.masteredNow = 0;
   else { notePlaceKind(); masteryUpdate(wrote, words, D); trackWords(r); if (F.masteredNow) zoneRewards(S.zone); }
   const caught = []; // (runes caught by ear used to rise over you here)
-  if (acc >= 1 && ch.streakLost) sfx.regain(F.combo + 1); else if (acc >= 1) sfx.correct(F.combo, perfectFirst); else if (acc >= 0.8) sfx.partial();
+  if (acc >= 1 && ch.streakLost) sfx.regain((ch.regainGot || 0) + 1); else if (acc >= 1) sfx.correct(F.combo, perfectFirst); else if (acc >= 0.8) sfx.partial();
   const said = new Set((r.words || []).map((x) => norm(x.w))), right = new Set((r.words || []).filter((x) => x.ok).map((x) => norm(x.w)));
   // masked weak spots show their name once their line has been answered
   for (const m of F.monsters) if (m.mask && ((m.weak && said.has(m.weak)) || (m.leechCard && F.ex.card?.note === m.leechCard))) {
@@ -4306,17 +4306,19 @@ function resolveAttack(r, acc, perfectFirst) {
   if (acc >= 1) {
     F.combo++;
     const L = ch.streakLost;
-    if (L && F.combo >= REGAIN) {
-      F.combo = L + F.combo; ch.streakLost = 0; F.regainedAt = Date.now();
+    // the way back counts only perfect lines since the miss, not the streak a fight starts with (comboStart)
+    if (L) ch.regainGot = (ch.regainGot || 0) + 1;
+    if (L && ch.regainGot >= REGAIN) {
+      F.combo = L + F.combo; ch.streakLost = 0; ch.regainGot = 0; F.regainedAt = Date.now();
       setTimeout(() => { if (S.F === F) renderCombo(); }, 2600);
       addLog(`<b>¡Recuperas tu racha!</b> ${REGAIN} seguidas: vuelves a <b>${F.combo}</b>.`, "good");
-    } else if (L) addLog(`Recuperando tu racha de ${L}: <b>${F.combo}/${REGAIN}</b>.`, "good");
+    } else if (L) addLog(`Recuperando tu racha de ${L}: <b>${ch.regainGot}/${REGAIN}</b>.`, "good");
   } else if (!(st.comboKeep && acc >= 0.85)) {
     if (ch.streakLost) addLog(`Se pierde tu racha de ${ch.streakLost}.`, "bad");
     // only a streak worth getting back waits: 10 or more (REGAIN_FROM)
     const keep = F.combo >= REGAIN_FROM ? F.combo : 0;
     if (F.combo >= 3) { addLog(`Se rompe tu racha de ${F.combo}.${keep ? ` <b>${REGAIN} seguidas</b> la recuperan.` : ""}`, "bad"); hit.broke = F.combo; }
-    ch.streakLost = keep; F.combo = 0;
+    ch.streakLost = keep; ch.regainGot = 0; F.combo = 0;
   }
   ch.stats.bestCombo = Math.max(ch.stats.bestCombo, F.combo);
   ch.streak = F.combo; // the streak goes on into the next group, until you miss or fall
@@ -5061,7 +5063,7 @@ async function flagCurrent() {
   ch.mana = Math.min(st.maxMana, Math.max(ch.mana, b.mana));
   F.combo = Math.max(F.combo, b.combo); ch.streak = F.combo;
   F.ear = Math.max(F.ear || 0, b.ear || 0); ch.earStreak = F.ear;
-  if (b.combo >= F.combo) ch.streakLost = b.streakLost; // a flagged line didn't break anything
+  if (b.combo >= F.combo) { ch.streakLost = b.streakLost; ch.regainGot = b.regainGot || 0; } // a flagged line didn't break anything
   ch.stats.lines = b.lines; ch.stats.perfect = b.perfect;
   if (b.today != null && ch.days) ch.days[dayKey()] = b.today;
   if (b.boss && F.boss) {
@@ -5383,7 +5385,7 @@ function pickUp(id, quiet) {
 
 function die(r, acc) {
   logFightEnd("died");
-  ch.streak = 0; ch.streakLost = 0; ch.earStreak = 0;
+  ch.streak = 0; ch.streakLost = 0; ch.regainGot = 0; ch.earStreak = 0;
   stopAll();
   // keep the phrase that finished you off, to look at on the death screen
   const F = S.F;
