@@ -10,6 +10,8 @@ export const ECON = {
   drift: 0.03, // the random step per turn, either way
   revert: 0.12, // share of the gap to the base closed each turn
   impact: 0.01, // each unit bought raises the price this much (sold: lowers)
+  spread: 0.03, // the dock buys this much under the price and sells this much over it: probing a price by
+  //               buying a unit and selling it back costs about 6% of it, while the radio says it for free
   fit: 0.12, // a broadcast fits if its prices are within about this (log) distance of the true ones
   background: 3, // unannounced events per session
 };
@@ -36,13 +38,17 @@ export function newWorld(seed, turn = 0, { eventTypes = Object.keys(EVENTS), bac
     W.anchor[st] = {};
     for (const g of GOOD_IDS) W.anchor[st][g] = basePrice(st, g) * (0.9 + 0.2 * rand(W.seed, "init", st, g));
   }
-  // events nobody announced: the broadcasts are how you find out
-  for (let i = 0; i < background && eventTypes.length; i++) {
-    const type = pick(eventTypes, W.seed, "bg", i);
-    const start = turn + 2 + Math.floor(rand(W.seed, "bgt", i) * Math.max(1, turns - 3));
-    addEvent(W, { type, start, source: "bg" }, `bg${i}`);
-  }
+  addBackground(W, { eventTypes, background, turns });
   return W;
+}
+// events nobody announced, from now over the next `turns`: the broadcasts are how you find out. The
+// free mode, which has no end, plans more of them every stretch (`tag` keeps each stretch's apart).
+export function addBackground(W, { eventTypes = Object.keys(EVENTS), background = ECON.background, turns = 12, tag = "" } = {}) {
+  for (let i = 0; i < background && eventTypes.length; i++) {
+    const type = pick(eventTypes, W.seed, "bg" + tag, i);
+    const start = W.turn + 2 + Math.floor(rand(W.seed, "bgt" + tag, i) * Math.max(1, turns - 3));
+    addEvent(W, { type, start, source: "bg" }, `bg${tag}${i}`);
+  }
 }
 
 export function addEvent(W, { type, start, source, clip = null }, key = W.events.length) {
@@ -80,15 +86,16 @@ export function advance(W) {
 }
 
 // Buy (qty > 0) or sell (qty < 0) at the true price, unit by unit: each unit moves the price 1%.
-// A unit bought is paid, then raises the price; a unit sold lowers it, then is paid. So buying and
-// selling straight back always loses a little.
+// A unit bought is paid, then raises the price; a unit sold lowers it, then is paid. Each unit pays the
+// spread on top (bought 3% over the price, sold 3% under), so buying and selling straight back loses ~6%.
+const fill = (p, buy) => Math.max(1, Math.round(p * (buy ? 1 + ECON.spread : 1 - ECON.spread)));
 export function trade(W, st, g, qty) {
   const n = Math.abs(qty), buy = qty > 0;
   let total = 0;
   const first = price(W, st, g);
   for (let i = 0; i < n; i++) {
-    if (buy) { total += price(W, st, g); W.anchor[st][g] *= 1 + ECON.impact; }
-    else { W.anchor[st][g] *= 1 - ECON.impact; total += price(W, st, g); }
+    if (buy) { total += fill(price(W, st, g), true); W.anchor[st][g] *= 1 + ECON.impact; }
+    else { W.anchor[st][g] *= 1 - ECON.impact; total += fill(price(W, st, g), false); }
   }
   return { total, first, avg: n ? total / n : 0, after: price(W, st, g) };
 }
@@ -98,7 +105,7 @@ export function quote(p, qty) {
   let total = 0, x = p;
   for (let i = 0; i < n; i++) {
     if (qty < 0) x *= f;
-    total += Math.max(1, Math.round(x));
+    total += fill(Math.max(1, Math.round(x)), qty > 0);
     if (qty > 0) x *= f;
   }
   return total;

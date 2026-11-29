@@ -46,6 +46,14 @@ test("trades move the price 1% a unit, and the quote matches the fill", () => {
   assert.ok(s.total < r.total, "a round trip loses");
 });
 
+test("probing a price (buy one, sell it back) costs about 6% of it: listening is cheaper", () => {
+  const W = newWorld("s5b");
+  for (const g of ["hielo", "mineral", "maquinaria"]) {
+    const p = price(W, "bachue", g), cost = trade(W, "bachue", g, 1).total - trade(W, "bachue", g, -1).total;
+    assert.ok(cost >= 0.05 * p && cost <= 0.07 * p, `${g}: probe ${cost} on ${p}`);
+  }
+});
+
 test("pickBroadcast takes a fitting clip and skips used ones", () => {
   const W = newWorld("s6");
   const p = prices(W, "bachue");
