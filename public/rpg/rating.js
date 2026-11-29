@@ -194,7 +194,13 @@ export function rateUpdate(R, M, x, S, day) {
     M.w[k] = +(w - RATING.eta * d * (x[k] || 0) - RATING.lambda * (w - RATING.w0[k])).toFixed(5);
   }
   R.th = +R.th.toFixed(5);
-  if (day) { const last = R.hist[R.hist.length - 1]; if (last?.[0] === day) last[1] = R.th; else R.hist.push([day, R.th]); }
+  // one entry a day: [day, θ at the day's end, new lines that day, lowest θ, highest θ] (the last three since
+  // 2026-11-29; older entries are just [day, θ])
+  if (day) {
+    const last = R.hist[R.hist.length - 1];
+    if (last?.[0] === day) { last[1] = R.th; if (last.length === 5) { last[2]++; last[3] = Math.min(last[3], R.th); last[4] = Math.max(last[4], R.th); } }
+    else R.hist.push([day, R.th, 1, R.th, R.th]);
+  }
   return { E: +E.toFixed(3), th0, th1: R.th };
 }
 export const shown = (th) => Math.round(RATING.base + RATING.scale * th);

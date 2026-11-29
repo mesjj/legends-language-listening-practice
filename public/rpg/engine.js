@@ -851,6 +851,13 @@ function alembicRecipe(items) {
       : makeItem(pickBase(lvl).id, "rare", lvl, {}, { fullRare: true });
     return { result: it, text: "Tres raros se convierten en algo nuevo." };
   }
+  // 3 green set pieces (any sets, not the coloured tiers): above the best of the three, half the time an ancestral, else another green piece
+  const green = (i) => !i.kind && i.rarity === "set" && i.set && !SETS.find((s) => s.id === i.set)?.tier;
+  if (items.length === 3 && items.every(green)) {
+    const lvl = Math.max(...items.map((i) => i.ilvl)) + 3;
+    const it = Math.random() < 0.5 ? makeTopItem("ancestral", lvl) : randomItem(lvl, 0, 1, null, null, 1, "set");
+    return { result: it, text: "Tres piezas de conjunto se convierten en algo nuevo." };
+  }
   // the same for the top tiers: above the best of the three, half the time one tier up (mythic has none above: a new mythic)
   const TOP_UP = { ancestral: ["legendario", "Tres ancestrales"], legendario: ["mitico", "Tres legendarios"], mitico: ["mitico", "Tres míticos"] };
   const top = items[0] && TOP_UP[items[0].rarity];
@@ -867,6 +874,7 @@ export const RECIPES = [
   "3 runas iguales → la runa siguiente (Ata → Bosa → … ; la última, Chiminigagua, solo cae)",
   "3 gemas perfectas + 1 objeto mágico → objeto raro del mismo tipo",
   "3 objetos raros → un objeto de nivel más alto que el mejor de los tres: único o de conjunto la mitad de las veces; si no, un raro con el máximo de propiedades",
+  "3 piezas de conjunto verdes, de cualquier conjunto → un objeto de nivel más alto que la mejor de las tres: ancestral la mitad de las veces; si no, otra pieza de conjunto verde",
   "3 objetos ancestrales (rosas) → un objeto de nivel más alto que el mejor de los tres: legendario la mitad de las veces; si no, otro ancestral",
   "3 objetos legendarios (rojos) → un objeto de nivel más alto que el mejor de los tres: mítico la mitad de las veces; si no, otro legendario",
   "3 objetos míticos (celestes) → un mítico nuevo de nivel más alto que el mejor de los tres",

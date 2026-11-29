@@ -81,9 +81,14 @@ test("model: update signs", () => {
   assert.ok(down.th1 < down.th0, "worse than expected lowers θ");
   assert.ok(M.w.rate > Rr.RATING.w0.rate && M.w.len > Rr.RATING.w0.len, "and moves w along x");
   assert.equal(M.w.rarity, Rr.RATING.w0.rarity); // features at 0 don't move
-  assert.deepEqual(R.r.hist, [["2026-11-27", R.r.th]]);
+  assert.deepEqual(R.r.hist, [["2026-11-27", R.r.th, 1, R.r.th, R.r.th]]);
+  const th1 = R.r.th;
   Rr.rateUpdate(R.r, M, x, 0, "2026-11-27");
   assert.equal(R.r.hist.length, 1, "one entry per day");
+  assert.deepEqual(R.r.hist[0], ["2026-11-27", R.r.th, 2, R.r.th, th1], "the day's count, lowest and highest");
+  R.r.hist.push(["2026-11-28", R.r.th]); // an entry from before the count was kept stays as it is
+  Rr.rateUpdate(R.r, M, x, 1, "2026-11-28");
+  assert.equal(R.r.hist[1].length, 2);
   assert.equal(Rr.shown(0), 1500);
   assert.equal(Rr.predict({}, Rr.RATING.w0, 0), 0.5);
   assert.ok(Rr.kTheta(0) === 0.5 && Rr.kTheta(1e6) === 0.08);
