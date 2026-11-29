@@ -621,12 +621,8 @@ function renderHud() {
   const st = stats();
   ch.life = Math.min(ch.life, st.maxLife);
   ch.mana = Math.min(ch.mana, st.maxMana);
-  const orb = (el, v, max) => {
-    el.querySelector(".fill").style.height = `${Math.max(0, (v / max) * 100)}%`;
-    el.querySelector("span").textContent = `${Math.max(0, Math.round(v))}/${max}`;
-  };
-  orb($("#lifeOrb"), ch.life, st.maxLife);
-  orb($("#manaOrb"), ch.mana, st.maxMana);
+  celestial("life", ch.life, st.maxLife);
+  celestial("mana", ch.mana, st.maxMana);
   const need = E.xpToNext(ch.level);
   $("#xpFill").style.width = `${(ch.xp / need) * 100}%`;
   $("#xpTxt").textContent = `Nivel ${ch.level} · ${ch.xp}/${need} exp`;
@@ -758,6 +754,47 @@ function drinkType(type) {
 function flashOrb(sel, cls) {
   const el = $(sel);
   el.classList.remove("hit", "heal"); void el.offsetWidth; el.classList.add(cls);
+}
+// Life and mana: Sué and Chía (2026-11-28; they were plain orbs). Life is the Muisca sun: its disc drains
+// like an orb and its 16 rays go dark one by one, clockwise from the top. Mana is the moon: it waxes and
+// wanes by phase, and 8 dots around it light up for what's left. Drawn once; celestial() only moves things.
+const SUN_RAYS = 16, MOON_DOTS = 8;
+(function drawCelestials() {
+  const P = (r, a) => `${(64 + r * Math.cos(a)).toFixed(1)},${(64 + r * Math.sin(a)).toFixed(1)}`;
+  const rays = Array.from({ length: SUN_RAYS }, (_, i) => { const a = (i / SUN_RAYS) * 2 * Math.PI - Math.PI / 2;
+    return `<polygon class="ray" points="${P(48, a - .13)} ${P(63, a)} ${P(48, a + .13)}"/>`; }).join("");
+  $("#lifeOrb").insertAdjacentHTML("afterbegin", `<svg viewBox="0 0 128 128" aria-hidden="true">
+    <defs><clipPath id="sunClip"><circle cx="64" cy="64" r="42"/></clipPath>
+    <radialGradient id="sunFill" cx=".4" cy=".3"><stop offset="0" stop-color="#ff7a5c"/><stop offset=".5" stop-color="#c3312f"/><stop offset="1" stop-color="#5a0c0c"/></radialGradient></defs>
+    ${rays}<circle cx="64" cy="64" r="44" class="disc"/>
+    <g clip-path="url(#sunClip)"><g class="level"><rect x="0" y="22" width="128" height="128" fill="url(#sunFill)"/>
+      <path d="M0 22 q16 -4 32 0 t32 0 t32 0 t32 0" fill="none" stroke="#ffb59a" stroke-opacity=".6" stroke-width="2"/></g></g>
+    <circle cx="64" cy="64" r="36" class="inner"/></svg>`);
+  const dots = Array.from({ length: MOON_DOTS }, (_, i) => { const a = (i / MOON_DOTS) * 2 * Math.PI - Math.PI / 2;
+    return `<circle class="dot" cx="${(64 + 56 * Math.cos(a)).toFixed(1)}" cy="${(64 + 56 * Math.sin(a)).toFixed(1)}" r="2.6"/>`; }).join("");
+  $("#manaOrb").insertAdjacentHTML("afterbegin", `<svg viewBox="0 0 128 128" aria-hidden="true">
+    <defs><radialGradient id="moonFill" cx=".6" cy=".35"><stop offset="0" stop-color="#cfe0ff"/><stop offset=".45" stop-color="#5b82e6"/><stop offset="1" stop-color="#14245e"/></radialGradient></defs>
+    ${dots}<circle cx="64" cy="64" r="44" class="disc"/><path class="lit" fill="url(#moonFill)"/><circle cx="64" cy="64" r="44" class="rim"/></svg>`);
+  // the HUD's height depends on the width (the belt wraps on phones): the page keeps room for whatever
+  // height it really has, so it never covers the answer or Atacar
+  new ResizeObserver(([e]) => { const hgt = e.target.offsetHeight; document.body.style.paddingBottom = hgt ? `${hgt + 12}px` : ""; }).observe($("#hud"));
+})();
+function celestial(which, v, max) {
+  const f = Math.max(0, Math.min(1, v / max)), el = $(`#${which}Orb`);
+  if (which === "life") {
+    el.querySelector(".level").style.transform = `translateY(${(84 * (1 - f)).toFixed(1)}px)`;
+    el.querySelectorAll(".ray").forEach((r, i) => r.classList.toggle("on", i / SUN_RAYS < f));
+  } else {
+    // the lit part: the right half, then the terminator back up, an ellipse bulging left (gibbous) or right (crescent)
+    const r = 44, rx = (r * Math.abs(1 - 2 * f)).toFixed(1);
+    el.querySelector(".lit").setAttribute("d", f <= 0 ? "" : `M64 20 A44 44 0 0 1 64 108 A${rx} 44 0 0 ${f > .5 ? 1 : 0} 64 20Z`);
+    el.querySelectorAll(".dot").forEach((d, i) => d.classList.toggle("on", i / MOON_DOTS < f));
+  }
+  el.classList.toggle("low", which === "life" && f < .25);
+  const n = Math.max(0, Math.round(v));
+  el.title = which === "life" ? `Vida: ${n} de ${max}` : `Maná: ${n} de ${max}`;
+  el.querySelector("b").textContent = n;
+  el.querySelector("small").textContent = `/${max}`;
 }
 
 function swapWeapons() {
@@ -1477,6 +1514,7 @@ function renderChar() {
     <h3>Historial</h3>
     ${row("Frases", ch.stats.lines)}${row("Perfectas", ch.stats.perfect)}${row("Enemigos abatidos", ch.stats.kills)}${row("Mejor racha", ch.stats.bestCombo)}${row("Muertes", ch.stats.deaths)}
     ${dropTally()}
+    ${playPanel()}
     <div class="row"><button id="linesExport" class="ghost" title="Cada frase que te salió, cuándo y qué respondiste, y tus sesiones y combates: un archivo con una línea por evento">Descargar registro de frases</button></div>
     <div class="row"><button id="debugExport" class="ghost" title="Descarga un archivo con tu personaje, tus estadísticas, las probabilidades de botín y los últimos objetos y errores, para revisar qué pasa">Exportar datos de depuración</button></div>`;
   // with a pet or a horse along, the character stands here with them
@@ -3254,6 +3292,84 @@ document.addEventListener("keydown", (e) => {
 // past week) plus a tenth (at least 3 more), or 20 the first time. Reaching it once a day
 // gives a bag of gold. Lines are counted per local day in ch.days (the last two weeks).
 const dayKey = (d = new Date()) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+// ---------- time played ----------
+// ch.play = { ms, days: { "2026-11-29": ms }, start, from, backfilled }. A stretch counts while the page is in
+// view and either you've pressed, clicked or scrolled in the last 2 minutes, or a line is playing; so a tab
+// left open while you're away doesn't. Per local day, kept for good (one number a day). Time from before
+// this was counted (2026-11-29) is worked out once from the event log on the server (api/lines, which
+// starts 2026-11-27): in each page load, the gaps between one event and the next, up to 2 minutes.
+const PLAY_IDLE = 120000, PLAY_TICK = 15000;
+let playInput = Date.now(), playLast = Date.now(), playSaved = Date.now();
+for (const t of ["keydown", "pointerdown", "wheel", "touchstart"]) addEventListener(t, () => (playInput = Date.now()), { passive: true, capture: true });
+setInterval(() => {
+  const now = Date.now(), dt = Math.min(now - playLast, PLAY_TICK * 2);
+  playLast = now;
+  if (!ch) return;
+  const P = (ch.play ||= { ms: 0, days: {}, start: now });
+  if (!P.backfilled) playBackfill(P);
+  if (document.hidden || (!(document.hasFocus() && now - playInput < PLAY_IDLE) && audio.paused)) return;
+  P.ms += dt; P.days[dayKey()] = (P.days[dayKey()] || 0) + dt;
+  if (now - playSaved > 60000) { playSaved = now; save(); }
+}, PLAY_TICK);
+let playFilling = false;
+async function playBackfill(P) {
+  if (playFilling) return;
+  playFilling = true;
+  try {
+    const r = await fetch("api/lines");
+    if (!r.ok) return;
+    const by = new Map();
+    for (const l of (await r.text()).split("\n")) {
+      let e; try { e = JSON.parse(l); } catch { continue; }
+      if (!e?.t || !e.sid || String(e.ev).startsWith("rumbo") || e.t >= P.start) continue;
+      (by.get(e.sid) || by.set(e.sid, []).get(e.sid)).push(e.t);
+    }
+    let first = null;
+    for (const ts of by.values()) {
+      ts.sort((a, b) => a - b);
+      first = Math.min(first ?? ts[0], ts[0]);
+      for (let i = 1; i < ts.length; i++) {
+        const gap = ts[i] - ts[i - 1];
+        if (gap > PLAY_IDLE) continue;
+        const k = dayKey(new Date(ts[i]));
+        P.days[k] = (P.days[k] || 0) + gap; P.ms += gap;
+      }
+    }
+    P.from = dayKey(new Date(first ?? P.start));
+    P.backfilled = true;
+    save();
+  } catch { /* offline: try again on the next tick */ } finally { playFilling = false; }
+}
+const playFmt = (ms) => { const m = Math.round(ms / 60000), h = Math.floor(m / 60);
+  return !ms ? "—" : m < 1 ? "menos de 1 min" : h ? (m % 60 ? `${h} h ${m % 60} min` : `${h} h`) : `${m} min`; };
+// the character sheet's Tiempo de juego: today, yesterday, the last week, all of it, and the last 14 days as bars
+function playPanel() {
+  const P = ch.play;
+  if (!P) return "";
+  const day = (n) => { const d = new Date(); d.setDate(d.getDate() - n); return dayKey(d); };
+  const get = (n) => P.days[day(n)] || 0;
+  const week = [0, 1, 2, 3, 4, 5, 6].map(get), played = week.filter((x) => x >= 60000);
+  const row = (label, v) => `<div class="srow"><span>${label}</span><b>${v}</b></div>`;
+  const fmtD = (k) => { const [y, m, d] = k.split("-").map(Number); return new Date(y, m - 1, d).toLocaleDateString("es", { weekday: "short", day: "numeric", month: "short" }); };
+  const since = P.from || dayKey(new Date(P.start));
+  // the bars: 14 days, today on the right; the most and today's value written, the rest on hover
+  const N = 14, W = 320, H = 96, T = 16, B = 18, gap = 3, bw = (W - gap * (N - 1)) / N;
+  const v = Array.from({ length: N }, (_, i) => get(N - 1 - i)), top = Math.max(...v, 60000);
+  const hgt = (x) => (x / top) * (H - T - B), maxI = v.indexOf(Math.max(...v));
+  const bars = v.map((x, i) => { const k = day(N - 1 - i), bx = i * (bw + gap), bh = hgt(x), dd = +k.slice(8);
+    const lab = (i === N - 1 || (i === maxI && x)) && x ? `<text x="${(i === N - 1 ? bx + bw : bx + bw / 2).toFixed(1)}" y="${(H - B - bh - 4).toFixed(1)}" class="pv${i === N - 1 ? " end" : ""}">${playFmt(x)}</text>` : "";
+    return `<g><rect x="${bx.toFixed(1)}" y="${(H - B - bh).toFixed(1)}" width="${bw.toFixed(1)}" height="${Math.max(bh, x ? 2 : 0).toFixed(1)}" rx="2" class="${i === N - 1 ? "today" : ""}"/>
+      <rect x="${bx.toFixed(1)}" y="0" width="${(bw + gap).toFixed(1)}" height="${H}" class="hit"><title>${fmtD(k)}: ${playFmt(x)}</title></rect>
+      <text x="${(bx + bw / 2).toFixed(1)}" y="${H - 4}" class="pd">${dd}</text>${lab}</g>`; }).join("");
+  return `<h3>Tiempo de juego</h3>
+    ${row("Hoy", playFmt(get(0)))}${row("Ayer", playFmt(get(1)))}
+    ${row("Últimos 7 días", playFmt(week.reduce((a, b) => a + b, 0)))}
+    ${played.length ? row("Media por día jugado", playFmt(played.reduce((a, b) => a + b, 0) / played.length)) : ""}
+    ${row("En total", playFmt(P.ms))}
+    <svg class="playbars" viewBox="0 0 ${W} ${H}" role="img" aria-label="Tiempo de juego, los últimos 14 días"><line x1="0" x2="${W}" y1="${H - B}" y2="${H - B}" class="base"/>${bars}</svg>
+    <p class="dim small">Cuenta mientras juegas de verdad: con el juego a la vista y habiendo tocado algo en los últimos 2 minutos, o con una frase sonando. Desde el ${fmtD(since)}${P.from ? "; lo anterior al 29 de noviembre sale del registro de frases, así que es aproximado" : ""}.</p>
+    <details class="charttable"><summary>Ver como tabla</summary><table><tr><th>Día</th><th>Tiempo</th></tr>${Object.keys(P.days).sort().reverse().map((k) => `<tr><td>${fmtD(k)}</td><td>${playFmt(P.days[k])}</td></tr>`).join("")}</table></details>`;
+}
 function todayGoal() {
   const today = dayKey();
   if (ch.dayGoal?.date === today) return ch.dayGoal;
@@ -5637,6 +5753,64 @@ function ratingChart(log) {
   return `${legend}<svg class="ratechart" viewBox="0 0 ${W} ${H}" role="img" aria-label="Índice de oído por frase nueva">${grid}${xl}${lines}${labels}</svg>
     <details class="charttable"><summary>Ver como tabla</summary><table><tr><th></th><th>Frase</th><th>Índice</th><th>Esperado</th><th>Conseguido</th></tr>${series.flatMap((s) => s.pts.map((x, i) => `<tr><td>${s.name}</td><td>${i + 1}</td><td>${RT.shown(x.th)}</td><td>${Math.round(x.E * 100)}%</td><td>${Math.round(x.S * 100)}%</td></tr>`)).join("")}</table></details>`;
 }
+// The same ratings by date: one column per calendar day from the first rated day to the last (days without
+// any stay empty), each series' point at where the day ended, a thin bar from its lowest to its highest that
+// day, and how many new lines the day counted (tooltip, table). The days come from each rating's hist, which
+// is kept for good; the count and the range from the hist too since 2026-11-29, and before that from
+// ch.ratingLog (the last 300 lines) while it still has the day.
+function ratingDayChart(log) {
+  const dkey = (t) => { const d = new Date(t); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`; };
+  const toDate = (k) => { const [y, m, d] = k.split("-").map(Number); return new Date(y, m - 1, d); };
+  const fmt = (k) => toDate(k).toLocaleDateString("es", { day: "numeric", month: "short" });
+  const series = RATE_KINDS.map(([k, name]) => {
+    const fromLog = new Map();
+    for (const x of log.filter((y) => y.k === k)) {
+      const key = dkey(x.t), v = RT.shown(x.th), D = fromLog.get(key);
+      if (!D) fromLog.set(key, { lo: v, hi: v, n: 1 }); else { D.lo = Math.min(D.lo, v); D.hi = Math.max(D.hi, v); D.n++; }
+    }
+    const days = new Map(); let prev = RT.shown(0);
+    for (const [key, th, n, lo, hi] of ch.rating?.[k]?.hist || []) {
+      const end = RT.shown(th), L = fromLog.get(key);
+      const D = n ? { lo: RT.shown(lo), hi: RT.shown(hi), n } : L ? { ...L } : { lo: end, hi: end, n: null };
+      days.set(key, { key, start: prev, end, lo: Math.min(D.lo, end), hi: Math.max(D.hi, end), n: D.n });
+      prev = end;
+    }
+    return { k, name, days };
+  }).filter((s) => s.days.size);
+  if (!series.length) return "";
+  const keys = [...new Set(series.flatMap((s) => [...s.days.keys()]))].sort();
+  const all = []; for (let d = toDate(keys[0]); dkey(d) <= keys[keys.length - 1]; d.setDate(d.getDate() + 1)) all.push(dkey(d));
+  const W = narrow() ? 360 : 680, H = narrow() ? 200 : 230, L = 40, Rm = 104, T = 12, B = 26;
+  const vals = series.flatMap((s) => [...s.days.values()].flatMap((D) => [D.lo, D.hi]));
+  let lo = Math.min(1500, ...vals), hi = Math.max(1500, ...vals);
+  const padY = Math.max(20, (hi - lo) * 0.1); lo = Math.floor((lo - padY) / 50) * 50; hi = Math.ceil((hi + padY) / 50) * 50;
+  const step = (hi - lo) / 50 > 6 ? 100 : 50, ticks = [];
+  for (let v = lo; v <= hi; v += step) ticks.push(v);
+  const n = all.length, slot = (W - L - Rm) / n, X = (i) => L + slot * (i + 0.5), Y = (v) => T + ((hi - v) * (H - T - B)) / (hi - lo);
+  const grid = ticks.map((v) => `<line x1="${L}" x2="${W - Rm}" y1="${Y(v)}" y2="${Y(v)}" class="${v === 1500 ? "mid" : "grid"}"/><text x="${L - 6}" y="${Y(v) + 4}" class="ytick">${v}</text>`).join("");
+  // dates under the columns: every one if they fit, otherwise every few, always the last
+  const every = Math.max(1, Math.ceil(n / Math.floor((W - L - Rm) / 52)));
+  const xl = all.map((k, i) => ((n - 1 - i) % every ? "" : `<text x="${X(i).toFixed(1)}" y="${H - 6}" class="xtick mid">${fmt(k)}</text>`)).join("");
+  const off = series.length > 1 ? Math.min(5, slot / 6) : 0; // the two series' bars side by side, not on top of each other
+  const lines = series.map((s, si) => {
+    const dx = (si - (series.length - 1) / 2) * 2 * off;
+    const pts = all.map((k, i) => s.days.has(k) ? [X(i) + dx, s.days.get(k)] : null).filter(Boolean);
+    return `<g class="ser" style="--c:${RATE_COLOR[s.k]}">${pts.length > 1 ? `<polyline points="${pts.map(([x, D]) => `${x.toFixed(1)},${Y(D.end).toFixed(1)}`).join(" ")}"/>` : ""}
+      ${pts.map(([x, D]) => `<line class="range" x1="${x.toFixed(1)}" x2="${x.toFixed(1)}" y1="${Y(D.hi).toFixed(1)}" y2="${Y(D.lo).toFixed(1)}"/><circle cx="${x.toFixed(1)}" cy="${Y(D.end).toFixed(1)}" r="4"/>`).join("")}</g>`;
+  }).join("");
+  // one hover target per day, for both series
+  const tip = (k) => `${fmt(k)}: ${series.filter((s) => s.days.has(k)).map((s) => { const D = s.days.get(k), d = D.end - D.start; return `${s.name} ${D.end} (${d > 0 ? "+" : d < 0 ? "−" : "±"}${Math.abs(d)}; entre ${D.lo} y ${D.hi}${D.n == null ? "" : D.n === 1 ? "; 1 frase nueva" : `; ${D.n} frases nuevas`})`; }).join(" · ") || "sin frases nuevas"}`;
+  const hits = all.map((k, i) => `<rect class="dayhit" x="${(L + slot * i).toFixed(1)}" y="${T}" width="${slot.toFixed(1)}" height="${H - T - B}"><title>${tip(k)}</title></rect>`).join("");
+  const ends = series.map((s) => { const D = s.days.get([...s.days.keys()].pop()); return { s, v: D.end, y: Y(D.end) }; }).sort((a, b) => a.y - b.y);
+  for (let i = 1; i < ends.length; i++) if (ends[i].y - ends[i - 1].y < 16) ends[i].y = ends[i - 1].y + 16;
+  const labels = ends.map(({ s, v, y }) => `<g style="--c:${RATE_COLOR[s.k]}"><line x1="${W - Rm + 6}" x2="${W - Rm + 14}" y1="${y}" y2="${y}" class="key"/><text x="${W - Rm + 18}" y="${y + 4}" class="lab">${s.name} ${v}</text></g>`).join("");
+  const legend = series.length > 1 ? `<div class="chartkey">${series.map((s) => `<span><i style="background:${RATE_COLOR[s.k]}"></i>${s.name}</span>`).join("")}</div>` : "";
+  const rows = all.flatMap((k) => series.filter((s) => s.days.has(k)).map((s) => { const D = s.days.get(k), d = D.end - D.start;
+    return `<tr><td>${fmt(k)}</td><td>${s.name}</td><td>${D.end}</td><td class="${d > 0 ? "up" : d < 0 ? "down" : ""}">${d > 0 ? "+" : d < 0 ? "−" : "±"}${Math.abs(d)}</td><td>${D.lo}–${D.hi}</td><td>${D.n ?? "—"}</td></tr>`; })).reverse().join("");
+  return `${legend}<svg class="ratechart days" viewBox="0 0 ${W} ${H}" role="img" aria-label="Índice de oído por día">${grid}${xl}${lines}${hits}${labels}</svg>
+    <p class="dim small">Cada punto es cómo acabó el día; la raya, de lo más bajo a lo más alto que estuvo ese día.${n === 1 ? " Con un solo día aún no hay línea: sale al jugar otro." : ""}</p>
+    <details class="charttable"><summary>Ver como tabla</summary><table><tr><th>Día</th><th></th><th>Al acabar</th><th>Cambio</th><th>Entre</th><th>Frases nuevas</th></tr>${rows}</table></details>`;
+}
 // how good the predictions are: by quarter of the predicted score, the mean actual one
 function calibrationHtml(log) {
   if (log.length < 20) return `<p class="dim">Con ${log.length} frases nuevas aún no se puede saber; hacen falta al menos 20 (y unas 300 para fiarse).</p>`;
@@ -5658,6 +5832,7 @@ function renderOido() {
       <button id="oidoBack" class="ghost">Volver al mapa</button></div>
     <div class="ratecards">${cards}</div>
     <h3>Por frase nueva</h3>${ratingChart(log)}
+    ${RATE_KINDS.some(([k]) => ch.rating?.[k]?.hist?.length) ? `<h3>Por día</h3>${ratingDayChart(log)}` : ""}
     <div class="oidogrid">
       <div><h3>Últimas frases nuevas</h3>${recent.length ? `<table class="recent"><tr><th>Frase</th><th>Esperado</th><th>Conseguido</th><th>Cambio</th></tr>${recent.map((x) => { const i = log.indexOf(x), prev = log.slice(0, i).reverse().find((y) => y.k === x.k), d = RT.shown(x.th) - RT.shown(prev?.th ?? 0); return `<tr><td><span class="ltext" translate="no" title="${esc(x.text)}">${esc(x.text)}</span><small class="dim">${x.k === "cloze" ? "huecos" : "dictado"}${x.chal ? " · desafío" : ""}</small></td><td>${Math.round(x.E * 100)}%</td><td>${Math.round(x.S * 100)}%</td><td class="${d > 0 ? "up" : d < 0 ? "down" : ""}">${d > 0 ? "+" : d < 0 ? "−" : "±"}${Math.abs(d)}</td></tr>`; }).join("")}</table>` : `<p class="dim">Ninguna todavía.</p>`}</div>
       <div><h3>Qué te cuesta</h3>${RATE_KINDS.map(([k, name]) => (ch.rating?.[k]?.n ? `<h4>${name}</h4>${costsHtml(k)}` : "")).join("") || `<p class="dim">Sale de lo que el modelo aprende con cada frase nueva.</p>`}
@@ -6229,4 +6404,4 @@ async function quickStart() {
 }
 
 // for debugging in the console
-window.leyendas = { S, get ch() { return ch; }, E, socket, diceGate, diceEnter, toAlembic, tooltipHtml2: (it) => tooltipHtml(it), showDice, streakDice, tooltipHtml, zoneLines, exKey, chunks, renderMap, renderFight, perfectMap, checkCompanions, epPerfect, renderMe, renderTown, wanted, isUpgrade, victory, powerWith, stats, zoneBoss, restartEpisode, enterEncrucijada, identify, applyZonePicks, rating: { RT, seedRating, heardOf, rateShow, rateClip, get wordfreq() { return wordfreq; }, episodeDifficulty, startChallenge, endChallenge, challengeCands, renderOido } };
+window.leyendas = { S, get ch() { return ch; }, E, renderHud, flashOrb, socket, diceGate, diceEnter, toAlembic, tooltipHtml2: (it) => tooltipHtml(it), showDice, streakDice, tooltipHtml, zoneLines, exKey, chunks, renderMap, renderFight, perfectMap, checkCompanions, epPerfect, renderMe, renderTown, wanted, isUpgrade, victory, powerWith, stats, zoneBoss, restartEpisode, enterEncrucijada, identify, applyZonePicks, rating: { RT, seedRating, heardOf, rateShow, rateClip, get wordfreq() { return wordfreq; }, episodeDifficulty, startChallenge, endChallenge, challengeCands, renderOido } };

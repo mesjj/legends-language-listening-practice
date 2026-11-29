@@ -237,13 +237,6 @@ main { max-width: 960px; margin: 0 auto; padding: 22px 20px; }
   padding: 8px 16px calc(10px + env(safe-area-inset-bottom));
   background: linear-gradient(transparent, rgba(0,0,0,.85) 30%);
 }
-.orb { position: relative; width: 104px; height: 104px; border-radius: 50%; overflow: hidden; border: 3px solid #4a3c2a; background: #0c0a08; box-shadow: inset 0 0 18px #000; flex: none; }
-.orb .fill { position: absolute; left: 0; right: 0; bottom: 0; transition: height .4s; }
-.orb.life .fill { background: radial-gradient(circle at 40% 30%, #ff6a5a, var(--life) 45%, #5a0c0c); }
-.orb.mana .fill { background: radial-gradient(circle at 40% 30%, #7aa0ff, var(--mana) 45%, #0c1a5a); }
-.orb span { position: absolute; inset: 0; display: grid; place-items: center; font-weight: 700; font-size: 15px; text-shadow: 0 1px 3px #000; font-variant-numeric: tabular-nums; }
-.orb.hit { animation: hit .45s; }
-.orb.heal { animation: heal .6s; }
 @keyframes hit { 30% { transform: translateX(-5px); border-color: #f33; } 60% { transform: translateX(5px); } }
 @keyframes heal { 40% { box-shadow: inset 0 0 18px #000, 0 0 22px #fff8; } }
 .hud-mid { flex: 1; max-width: 560px; display: flex; flex-direction: column; gap: 8px; padding-bottom: 6px; }
@@ -407,7 +400,6 @@ body:has(.bossleap, .diceshow) .toast { top: 10px; }
   .stage { gap: 8px; align-items: center; }
   .foe .foeico { width: 52px; height: 52px; }
   .foe.t-boss { width: 100%; }
-  .orb { width: 74px; height: 74px; }
   .hud { gap: 8px; padding: 6px 8px calc(8px + env(safe-area-inset-bottom)); }
   .hud-row { flex-direction: column; gap: 6px; }
   .slot.pot { width: 34px; height: 34px; }
@@ -763,8 +755,6 @@ button.cast.rec { background: #3a1f2a; border-color: var(--miss); color: #ffd9d6
   .foe .mods { font-size: 11px; }
   .foe .elem { top: 3px; left: 3px; font-size: 10px; }
   .foe .rchip { font-size: 10px; }
-  .orb { width: 64px; height: 64px; }
-  .orb span { font-size: 13px; }
   .hud { align-items: center; }
   .hud-mid { gap: 5px; padding-bottom: 0; }
   .hud-row { flex-direction: row; flex-wrap: wrap; }
@@ -1781,14 +1771,12 @@ button.danger:hover:not([disabled]) { background: #4a1d14; }
 .tbar.done i { background: #6fd07a; }
 @media (max-width: 500px) { .tbar { width: 60px; } .today { font-size: 12px; } }
 
-/* tighter fight header and HUD (2026-11-27): today's count on the mastery line; smaller orbs and belt */
+/* tighter fight header and HUD (2026-11-27): today's count on the mastery line; a smaller belt */
 .fighthead { margin-bottom: 10px; }
 .fsub { display: flex; flex-wrap: wrap; align-items: center; column-gap: 8px; line-height: 1.35; }
 .fsub .tmini::before { content: "·"; margin-right: 8px; }
 .fsub .tmini b { color: var(--gold); }
 .fsub .tmini .done { color: #6fd07a; }
-.orb { width: 78px; height: 78px; }
-.orb span { font-size: 14px; }
 .hud { padding: 4px 16px calc(6px + env(safe-area-inset-bottom)); gap: 14px; align-items: center; }
 .hud-mid { gap: 5px; padding-bottom: 0; }
 .slot.pot { width: 36px; height: 36px; }
@@ -1800,8 +1788,6 @@ button.danger:hover:not([disabled]) { background: #4a1d14; }
   .fighthead { gap: 2px 10px; margin-bottom: 6px; }
   .fighthead .combo { font-size: 14px; }
   #portal { padding: 5px 10px; font-size: 13px; }
-  .orb { width: 52px; height: 52px; }
-  .orb span { font-size: 12px; }
   .hud { gap: 6px; padding: 4px 6px calc(5px + env(safe-area-inset-bottom)); }
   .hud-mid { gap: 4px; }
   .hud-row { flex-wrap: nowrap; gap: 6px; }
@@ -1909,7 +1895,7 @@ body.calm *, body.calm *::before, body.calm *::after { animation-iteration-count
 .up { color: var(--ok); } .down { color: var(--miss); }
 .ratechart { display: block; width: 100%; max-width: 720px; height: auto; background: var(--panel); border: 1px solid var(--edge); border-radius: 6px; }
 .ratechart .grid { stroke: #3a3025; stroke-width: 1; }
-.ratechart .mid { stroke: #6a5a44; stroke-width: 1; stroke-dasharray: 4 3; }
+.ratechart line.mid { stroke: #6a5a44; stroke-width: 1; stroke-dasharray: 4 3; }
 .ratechart text { fill: var(--dim); font: 12px var(--sans); font-variant-numeric: tabular-nums; }
 .ratechart .ytick { text-anchor: end; }
 .ratechart .xtick.end { text-anchor: end; } .ratechart .xtick.mid { text-anchor: middle; }
@@ -1917,6 +1903,9 @@ body.calm *, body.calm *::before, body.calm *::after { animation-iteration-count
 .ratechart .ser circle { fill: var(--c); stroke: var(--panel); stroke-width: 2; }
 .ratechart .ser circle.hit { fill: transparent; stroke: none; }
 .ratechart .ser circle.hit:hover { fill: var(--c); fill-opacity: 0.35; }
+.ratechart .ser .range { stroke: var(--c); stroke-width: 2; stroke-opacity: .45; stroke-linecap: round; }
+.ratechart .dayhit { fill: transparent; }
+.ratechart .dayhit:hover { fill: #fff; fill-opacity: .05; }
 .ratechart .key { stroke: var(--c); stroke-width: 2; }
 .ratechart .lab { fill: var(--text); font-weight: 600; }
 .chartkey { display: flex; gap: 16px; font-size: 14px; color: var(--dim); margin-bottom: 6px; }
@@ -1956,3 +1945,38 @@ body.calm *, body.calm *::before, body.calm *::after { animation-iteration-count
 .continue p { margin: 4px 0 0; font-size: 14px; }
 .continue .warn { color: var(--close); }
 @media (max-width: 600px) { .continue { flex-direction: column; align-items: stretch; } }
+
+/* life and mana: Sué (the sun) and Chía (the moon) at the HUD's sides (2026-11-28, drawCelestials in main.js) */
+.celest { position: relative; width: 112px; height: 112px; flex: none; }
+.celest svg { display: block; width: 100%; height: 100%; overflow: visible; }
+.celest .disc { fill: #0c0a08; stroke-width: 3; }
+.sun .disc { stroke: var(--gold); }
+.sun .ray { fill: #3a2e1e; stroke: #000; stroke-opacity: .4; transition: fill .3s; }
+.sun .ray.on { fill: #e9b949; }
+.sun .level { transition: transform .4s; }
+.sun .inner { fill: none; stroke: var(--gold); stroke-opacity: .35; stroke-dasharray: 2 4; }
+.moon .disc { fill: #0b0d16; stroke: #aab6d6; }
+.moon .rim { fill: none; stroke: #aab6d6; stroke-width: 3; }
+.moon .dot { fill: #2b2c38; transition: fill .3s; }
+.moon .dot.on { fill: #b9c8ee; }
+.celest .cv { position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; line-height: 1.05;
+  color: #fff4e0; text-shadow: 0 1px 3px #000, 0 0 2px #000; font-variant-numeric: tabular-nums; pointer-events: none; }
+.celest .cv b { font: 700 16px var(--sans); }
+.celest .cv small { font: 500 11px var(--sans); opacity: .85; }
+.celest.low .cv b { color: #ff8a7a; }
+.celest.hit { animation: hit .45s; }
+.celest.heal svg { animation: celestHeal .6s; }
+@keyframes celestHeal { 40% { filter: drop-shadow(0 0 10px #fff8); } }
+@media (max-width: 760px) {
+  .celest { width: 58px; height: 58px; }
+  .celest .cv b { font-size: 12px; }
+  .celest .cv small { display: none; }
+}
+
+/* the character sheet's Tiempo de juego bars (playPanel in main.js) */
+.playbars { display: block; width: 100%; max-width: 360px; height: auto; margin: 8px 0 4px; }
+.playbars rect { fill: #8a6d33; } .playbars rect.today { fill: var(--gold); }
+.playbars rect.hit { fill: transparent; } .playbars rect.hit:hover { fill: #fff; fill-opacity: .06; }
+.playbars .base { stroke: var(--edge); }
+.playbars text { font: 10px var(--sans); fill: var(--dim); text-anchor: middle; font-variant-numeric: tabular-nums; }
+.playbars text.pv { fill: var(--text); font-weight: 600; } .playbars text.end { text-anchor: end; }
