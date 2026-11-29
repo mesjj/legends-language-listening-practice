@@ -275,23 +275,30 @@ Monsters come from the furthest zone you've reached, at your level. When the car
 
 `rumbo.html`: a turn-based trading game where prices, rumors and contracts arrive only as audio. Leyendas trains accurate transcription; Rumbo trains understanding and acting on what you heard. **Information is money:** mishear a price and you buy wrong; take a hedge (*a lo mejor*) for a fact and you overbet. The spec is `data/Spec Rumbo — a Spanish listening space-trading game (v1).md`.
 
-**The loop.** A session is 12 jumps (or less: *Terminar la sesión*). At each station:
+**Two modes**, picked on the start screen:
 
-- **The price board** shows only prices you confirmed, with their age in turns and where they came from: *lo que oíste*, *de tu recibo* (a trade's real price) or *se comenta en el muelle* (≈, see below).
+- **Carrera** (a run, the main mode): 12 jumps from Puerto Bachué with 1,500 cr, an empty hold and an empty board, every time (or fewer: *Terminar la carrera*). Its score is what you made. Runs start equal, so they compare, and they show how well you hear. The start and end screens list your five best runs (*Tus mejores carreras*), and the end screen marks a new best.
+- **Modo libre** (free mode): no jump limit, and the ship waits for you between plays. *Hacer una pausa* ends a sitting with the same review as a run; *Seguir en el modo libre* takes the ship and its board back. Every 12 jumps the world plans new unannounced events (`addBackground` in `economy.js`), and clips from the last stretch can come back. While a run is on, the free ship is put away in `G.libre`. A save from before the modes (`v: 1`) becomes the free mode's ship.
+
+Speakers' records, which clips you've heard, the rating and the transmissions archive carry over in both modes.
+
+**The loop.** At each station:
+
+- **The price board** ("Precios de esta estación") is the current station's alone: every station has its own prices, and the station and market screens say so. Under it, *Ver los precios de las otras estaciones* pops out a table of every station's prices you have noted, side by side (the same one as on the contract offer; Escape, ✕ or a click outside closes it). The board shows only prices you confirmed, with their age in turns and where they came from: *lo que oíste*, *de tu recibo* (a trade's real price) or *se comenta en el muelle* (≈, see below).
 - **Three sources**, each one clip:
   - *Radio* (free): 2 to 4 of the station's prices, read fast. Type each number (digits or words: *342* or *trescientos cuarenta y dos*) into the fields of the goods you heard. A wrong number goes on the board as confirmed.
   - *Cantina* (a drink, 20 cr): two regulars drink there each turn. Each tells one rumor about a coming event. Answer three questions: what will happen, where, and how sure the speaker is (*seguro / probable / solo un rumor*). Your answers go in the *Libreta*. Whether it comes true depends on the speaker's hidden reliability (from 90% for la capitana Rocío down to 30% for el Chato) times their certainty (100% for *seguro*, 75% for *probable*, 50% for *solo un rumor*). Once the event's turn has passed, the Libreta shows whether it happened, and each speaker's record (*acertó 3 de 5*) is kept across sessions.
-  - *Contrato* (free): a client says the good, quantity, destination, deadline in jumps, pay and penalty. Fill the six fields, then accept or decline. The client's real terms bind you, not your notes: arrive at the true destination in time with the goods to get the *Entregar* button; late, and the penalty is charged.
+  - *Contrato* (free): a client says the good, quantity, destination, deadline in jumps, pay and penalty. Fill the six fields, then accept or decline. The client's real terms bind you, not your notes: arrive at the true destination in time with the goods to get the *Entregar* button; late, and the penalty is charged. Below the form, *Precios aquí y en las otras estaciones* lays your board for every station side by side (with each price's age), so you can judge the offer without leaving it.
 - **Playing a clip:** once free, *Otra vez* 5 cr, *Despacio* (0.75×) 10 cr. You can answer after the first play. There's no answer key: you find out through results.
-- **The market** estimates a trade from *your* price (with its impact), but fills at the true one, unit by unit: each unit bought raises the price 1%, each sold lowers it 1% (a unit sold lowers the price before it's paid, so a round trip always loses). The fill reveals a price you heard wrong (*anotaste 626, pero el precio era 619*). At Puerto Bachué you can enlarge the hold from 20 to 40 units for 2,500 cr.
+- **The market** estimates a trade from *your* price (with its impact), but fills at the true one, unit by unit: each unit bought raises the price 1%, each sold lowers it 1%. The dock takes a 3% spread: it sells to you 3% over the price and buys from you 3% under it (`ECON.spread`). So a round trip loses about 6%, and buying one unit and selling it back to learn a price costs more than listening to the free radio. Before the spread that probe cost almost nothing (0.04 cr on average); with it, listening earns about 2.1× trading blind in the balance test (was 1.6×). The receipt says the price and the spread. The fill reveals a price you heard wrong (*anotaste 626, pero el precio era 619*). At Puerto Bachué you can enlarge the hold from 20 to 40 units for 2,500 cr.
 - **The map** shows the three stations, fuel to each (40 or 70 cr) and the last confirmed prices everywhere.
-- **The end of a session** shows net worth before and after (credits plus cargo at the hub's true price), the best trade, earnings per turn over recent sessions, the Rumbo rating, and every clip you got wrong, with its transcript, your answer, the truth and a play button.
+- **The end of a run or a pause** shows net worth before and after (credits plus cargo at the hub's true price), the best trade, your best runs (a run) or earnings per turn over recent pauses (the free mode), the Rumbo rating, and every clip you got wrong, with its transcript, your answer, the truth and a play button.
 
-During a session the header's worth counts cargo at what it cost, so it never gives away a true price. Credits, cargo, hold, position, the board, speakers' records and which clips you've heard carry over between sessions (`localStorage` key `rumbo`, or the server with `ONLINE=1`).
+During a session the header's worth counts cargo at what it cost, so it never gives away a true price. Everything is saved as you go (`localStorage` key `rumbo`, or the server with `ONLINE=1`): a run in progress, the free mode's ship, your runs and what carries over between them.
 
 **Stations and goods.** Mina Tequendama (mining moon, noisy radio) makes ore and ice cheap and pays well for food and medicine. Huerta Iguaque (agricultural ring) makes food cheap and wants ore and machinery. Puerto Bachué (the hub, clean radio) pays a fair price for everything. Goods: mineral, hielo, comida, medicinas, maquinaria.
 
-**The economy** (`public/rumbo/economy.js`, pure and seeded). Every price is an anchor times the active events. Each turn the anchor takes a random ±3% step and reverts 12% toward the station's base (producers ~0.6 of a good's base, buyers ~1.4). **Events** are price shocks of ±30–80% for 2–4 turns: three unannounced per session, plus those set off by true rumors. **The bank decides, the economy follows:** on arrival the game picks the station's broadcast among unheard clips whose prices are within ~12% of the true ones (least recently heard first), then sets the true prices to the spoken ones. Over 300 simulated sessions every turn found a fitting clip (median distance 5%).
+**The economy** (`public/rumbo/economy.js`, pure and seeded). Every price is an anchor times the active events. Each turn the anchor takes a random ±3% step and reverts 12% toward the station's base (producers ~0.6 of a good's base, buyers ~1.4). **Events** are price shocks of ±30–80% for 2–4 turns: three unannounced per run (and per 12 jumps of the free mode), plus those set off by true rumors. **The bank decides, the economy follows:** on arrival the game picks the station's broadcast among unheard clips whose prices are within ~12% of the true ones (least recently heard first), then sets the true prices to the spoken ones. Over 300 simulated sessions every turn found a fitting clip (median distance 5%).
 
 **The market prices difficulty.** Each clip gets a difficulty from the Índice de oído's features (speech rate, length, word rarity, accents) plus its radio noise:
 
@@ -302,6 +309,8 @@ During a session the header's worth counts cargo at what it cost, so it never gi
 Each source shows its difficulty for you (*fácil / media / difícil / brutal*, from your rating).
 
 **Radio filter** (`public/rumbo/audio.js`): WebAudio adds a 300–3,400 Hz band-pass, static and short dropouts, by station and source. The mine's band is noisy (0.55), the ring's a little (0.25), the port's clean; the cantina adds 0.3, contracts 0.1. Music and effects never play over a clip.
+
+**Music.** Chiptune in the style of 8- and 16-bit consoles, synthesized live with WebAudio (`public/rumbo/music.js`, no audio files): pulse-wave leads and arpeggios, a triangle bass, noise drums and an echo. There are four 8-bar loops: *Órbita baja*, *Muelle de Bachué*, *Polvo de mina* and *Deriva*. The lead rests the first time through and every third loop. In the header, ♪ turns it on or off, and the track button plays the next one; both are saved (store `rumboMusic`). It plays only on screens without clips (intro, station, market, map, end), fades out on the clip and transcription screens, and goes quiet whenever any clip plays, the end screen's ▶ too, so nothing ever plays over what you're listening to. Browsers start sound only after a click, so it begins with your first click.
 
 **Rating.** A clip heard for the first time and answered counts toward a separate rating, `rumbo`, with the same model as the Índice de oído (`rpg/rating.js`). The score is the share of fields right, reduced for replays and slow plays as in Leyendas. It's in the header and on the end screen.
 
@@ -433,7 +442,7 @@ Every explanation Claude gives (Explain, Ask about this phrase, Explicar in the 
 
 - `server.js`: static files, audio with range requests, saved items (`data/saved.json`), Claude, ffmpeg clips, AnkiConnect
 - `public/`: the app (no build step). `listen-core.js` holds the answer scoring shared by the dictation game and the RPG. `rpg/` holds the RPG: `data.js` (content), `engine.js` (rules), `main.js` (UI), `figure.js` (the character figure and item icons, from `rpg/lpc/`).
-- `public/rumbo/`: Rumbo: `data.js` (stations, goods, events, speakers), `economy.js` (pure rules), `audio.js` (the radio filter), `main.js` (screens)
+- `public/rumbo/`: Rumbo: `data.js` (stations, goods, events, speakers), `economy.js` (pure rules), `audio.js` (the radio filter), `music.js` (the chiptune), `main.js` (screens)
 - `media/rumbo/`: Rumbo's clip bank
 - `media/<id>/`: `audio.mp3` (CBR, so seeking is exact) and `transcript.json`
 - `scripts/`: episode pipeline

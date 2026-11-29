@@ -4,8 +4,9 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>Rumbo</title>
-<link rel="icon" type="image/png" href="favicon.png">
-<link rel="apple-touch-icon" href="apple-touch-icon.png">
+<link rel="icon" type="image/svg+xml" href="rumbo/icon.svg">
+<link rel="icon" type="image/png" sizes="64x64" href="rumbo/favicon.png">
+<link rel="apple-touch-icon" href="rumbo/apple-touch-icon.png">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Chakra+Petch:wght@500;600;700&family=IBM+Plex+Mono:wght@400;500;600&family=IBM+Plex+Sans:wght@400;500;600&display=swap" rel="stylesheet">
@@ -14,14 +15,15 @@
 <body>
 <header class="top">
   <div class="brand">
+    <a class="hublink home" href="../" title="Todos los juegos" aria-label="Todos los juegos">⌂</a>
     <h1>Rumbo</h1>
-    <nav>
-      <a href="rpg.html" id="rpgLink">Leyendas</a>
-      <a href="./" id="listenLink">Escuchar</a>
-      <a href="episodes.html" id="epLink">Episodios</a>
-    </nav>
+    <a class="hublink game" href="rpg.html" title="Otro juego: un juego de rol de escucha">Leyendas</a>
   </div>
   <div class="status" id="status"></div>
+  <div class="music" id="music">
+    <button id="musicBtn" class="ghost" aria-pressed="true" title="Música: encender o apagar">♪</button>
+    <button id="trackBtn" class="ghost" title="Cambiar de tema"><span id="trackName" translate="no"></span> <span aria-hidden="true">⏭</span></button>
+  </div>
   <button id="langBtn" class="ghost" translate="no" title="Idioma del juego / Game language">English</button>
 </header>
 <main id="screen"></main>

@@ -1,0 +1,16 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
+  <!-- Rumbo's icon: a heading (rumbo) over an orbit, in the game's amber and teal -->
+  <defs>
+    <radialGradient id="bg" cx="40%" cy="30%" r="80%">
+      <stop offset="0" stop-color="#1a2547"/>
+      <stop offset="1" stop-color="#070b16"/>
+    </radialGradient>
+  </defs>
+  <rect width="64" height="64" rx="14" fill="url(#bg)"/>
+  <ellipse cx="32" cy="32" rx="25" ry="10" fill="none" stroke="#7fd1c7" stroke-width="3.5" transform="rotate(-30 32 32)"/>
+  <circle cx="51.5" cy="19.5" r="3.6" fill="#7fd1c7"/>
+  <!-- the needle: amber to the heading, dim behind -->
+  <path d="M32 7 L39 32 L25 32 Z" fill="#f2b84b"/>
+  <path d="M32 57 L39 32 L25 32 Z" fill="#8a6a2c"/>
+  <circle cx="32" cy="32" r="4" fill="#070b16" stroke="#f2b84b" stroke-width="2"/>
+</svg>

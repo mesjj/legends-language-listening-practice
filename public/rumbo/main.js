@@ -8,6 +8,7 @@ import { lineFeatures, LINE_FEATURES, featureVector, difficulty, predict, sigmoi
 import * as E from "./economy.js";
 import { GOODS, GOOD_IDS, STATIONS, STATION_IDS, EVENTS, CERTAINTY, SPEAKERS, REGULARS, CLIENTS, SESSION_TURNS, START, HOLD_UPGRADE, COST, SLOW_RATE, SOURCE_NOISE, TRANSMISSION, fuel } from "./data.js";
 import { playClip, stop } from "./audio.js";
+import { music } from "./music.js";
 
 const audioEl = $("#audio");
 const screen = $("#screen");
@@ -53,22 +54,38 @@ const txKey = (ep, si) => `${ep}:${si}`;
 const txSeg = (t) => (LEY && LEY.ep === t.ep ? LEY.T.segments[t.si] : null);
 
 // ---------------------------------------------------------------- the saved game
+// Two modes. A carrera (run) is 12 jumps from a fresh ship: its score is what you made, so runs compare
+// and show how well you hear. The modo libre has no end, and its ship and board wait for you between
+// plays (G.libre while a run is on). Both share what you learned: speakers' records, clips heard, rating.
+const freshShip = () => ({ credits: START.credits, hold: START.hold, at: START.station, cargo: {}, tx: [] });
 function fresh() {
   return {
-    v: 1, turn: 0,
-    ship: { credits: START.credits, hold: START.hold, at: START.station, cargo: {} },
-    board: {}, heard: {}, speakers: {}, history: [], session: null,
+    v: 2, turn: 0,
+    ship: freshShip(),
+    board: {}, heard: {}, speakers: {}, history: [], session: null, libre: null,
     rating: newRating(), model: newModel(), archive: {},
   };
 }
 let G = store.get(KEY, null) || fresh();
 G.ship.tx ||= []; G.archive ||= {}; // transmissions carried, and your last score on each line archived
+if (G.v === 1) {
+  // before the modes, every session went on with the same ship: that fortune becomes the modo libre's
+  if (G.history.length || G.session) {
+    if (G.session) G.session.mode = "libre";
+    else G.libre = { ship: G.ship, board: G.board };
+  }
+  for (const h of G.history) h.mode ||= "libre";
+  G.v = 2;
+}
 const save = () => store.set(KEY, G);
 const S = { view: "station", clip: null, msg: null, market: {} }; // what's on screen (not saved)
 const ses = () => G.session;
 const W = () => G.session?.world;
 const here = () => G.ship.at;
-const turnsLeft = () => SESSION_TURNS - (W().turn - W().start);
+const libre = () => G.session?.mode === "libre";
+const turnsLeft = () => (libre() ? Infinity : SESSION_TURNS - (W().turn - W().start));
+// the best runs, by what they made
+const bestRuns = (n = 5) => G.history.filter((h) => h.mode === "carrera").sort((a, b) => b.worth1 - b.worth0 - (a.worth1 - a.worth0)).slice(0, n);
 
 // ---------------------------------------------------------------- formatting
 const nf = new Intl.NumberFormat("es-CO");
@@ -104,14 +121,17 @@ addEventListener("pagehide", () => flushLog(true));
 
 // ---------------------------------------------------------------- sessions and turns
 function boardSet(st, g, entry) { (G.board[st] ||= {})[g] = entry; }
-function startSession() {
+const eventTypes = () => [...new Set(CLIPS.filter((c) => c.kind === "rumor").map((c) => c.facts.event))];
+function startSession(mode) {
+  // the modo libre's ship is put away during a run (and its board with it), and taken back after
+  if (mode === "carrera") { G.ship = freshShip(); G.board = {}; }
+  else { G.ship = G.libre?.ship || freshShip(); G.board = G.libre?.board || {}; G.libre = null; G.ship.tx ||= []; }
   const seed = String(Date.now());
-  const eventTypes = [...new Set(CLIPS.filter((c) => c.kind === "rumor").map((c) => c.facts.event))];
-  const world = E.newWorld(seed, G.turn, { eventTypes, turns: SESSION_TURNS });
-  G.session = { n: G.history.length + 1, seed, world, used: [], log: [], trades: [], rumors: [], contracts: [], notes: [], visit: null, worth0: E.netWorth(G.ship, world), credits0: G.ship.credits };
+  const world = E.newWorld(seed, G.turn, { eventTypes: eventTypes(), turns: SESSION_TURNS });
+  G.session = { mode, n: G.history.filter((h) => h.mode === mode).length + 1, seed, world, used: [], log: [], trades: [], rumors: [], contracts: [], notes: [], visit: null, worth0: E.netWorth(G.ship, world), credits0: G.ship.credits };
   arrive();
   save();
-  logEv({ ev: "rumboTurn", session: G.session.n, turn: 0, at: here(), worth: G.session.worth0, credits: G.ship.credits });
+  logEv({ ev: "rumboTurn", mode, session: G.session.n, turn: 0, at: here(), worth: G.session.worth0, credits: G.ship.credits });
 }
 function note(text, kind = "") { ses().notes.unshift({ turn: W().turn - W().start, text, kind }); ses().notes.length = Math.min(ses().notes.length, 40); }
 
@@ -228,6 +248,12 @@ function jump(to) {
   G.ship.at = to;
   G.turn++;
   E.advance(W());
+  const k = W().turn - W().start;
+  if (libre() && k % SESSION_TURNS === 0) {
+    // the modo libre goes on: new events ahead, and the clips of the last stretch can come back
+    E.addBackground(W(), { eventTypes: eventTypes(), turns: SESSION_TURNS, tag: `s${k}` });
+    ses().used = [];
+  }
   arrive();
   save();
   logEv({ ev: "rumboTurn", session: ses().n, turn: W().turn - W().start, at: to, fuel: f, worth: E.netWorth(G.ship, W()), credits: G.ship.credits });
@@ -241,10 +267,12 @@ function endSession() {
   for (const k of s.contracts) if (k.status === "open") k.status = "cancelled";
   const best = s.trades.filter((t) => t.profit != null).sort((a, b) => b.profit - a.profit)[0] || null;
   const day = new Date().toISOString().slice(0, 10);
-  G.history.push({ n: s.n, date: day, turns: w.turn - w.start, worth0: s.worth0, worth1, perTurn: Math.round((worth1 - s.worth0) / Math.max(1, w.turn - w.start)) });
-  G.last = { n: s.n, worth0: s.worth0, worth1, best, log: s.log.filter((x) => x.strict < 1), cancelled: s.contracts.filter((k) => k.status === "cancelled").length, turns: w.turn - w.start, rating0: s.rating0 ?? null };
-  logEv({ ev: "rumboTurn", session: s.n, end: true, turn: w.turn - w.start, worth: worth1, worth0: s.worth0 });
+  G.history.push({ mode: s.mode, n: s.n, date: day, turns: w.turn - w.start, worth0: s.worth0, worth1, perTurn: Math.round((worth1 - s.worth0) / Math.max(1, w.turn - w.start)) });
+  G.last = { mode: s.mode, n: s.n, worth0: s.worth0, worth1, best, log: s.log.filter((x) => x.strict < 1), cancelled: s.contracts.filter((k) => k.status === "cancelled").length, turns: w.turn - w.start, rating0: s.rating0 ?? null };
+  logEv({ ev: "rumboTurn", mode: s.mode, session: s.n, end: true, turn: w.turn - w.start, worth: worth1, worth0: s.worth0 });
   G.session = null;
+  // the free ship waits for the next time; a run's is done with
+  if (s.mode === "libre") G.libre = { ship: G.ship, board: G.board };
   save();
   flushLog();
   S.view = "end";
@@ -400,7 +428,9 @@ function doTrade(g, qty) {
     if (!c.qty) delete G.ship.cargo[g];
   }
   // the fill shows the true price: a price you heard wrong shows its true value now
-  let msg = `${qty > 0 ? "Compraste" : "Vendiste"} ${Math.abs(qty)} de ${goodName(g)} por ${cr(r.total)} (${cr(r.avg)} cada uno).`;
+  let msg = qty > 0
+    ? `Compraste ${Math.abs(qty)} de ${goodName(g)} por ${cr(r.total)} (${cr(r.avg)} cada uno). El precio era ${nf.format(r.first)}: el muelle vende un 3% más caro.`
+    : `Vendiste ${Math.abs(qty)} de ${goodName(g)} por ${cr(r.total)} (${cr(r.avg)} cada uno). El precio era ${nf.format(r.first)}: el muelle compra un 3% más barato.`;
   if (heard && heard.t === G.turn && heard.src === "oído" && heard.p !== r.first) {
     msg += ` Ojo: anotaste ${nf.format(heard.p)}, pero el precio era ${nf.format(r.first)}.`;
     const entry = s.log.find((x) => x.id === heard.clip);
@@ -409,6 +439,11 @@ function doTrade(g, qty) {
   boardSet(st, g, { p: r.after, t: G.turn, src: "recibo", was: heard && heard.t === G.turn && heard.src === "oído" && heard.p !== r.first ? heard.p : undefined });
   s.trades.push({ g, st, qty, total: r.total, profit, turn: w.turn - w.start });
   logEv({ ev: "rumboTrade", st, g, qty, total: r.total, first: r.first, heard: heard?.t === G.turn ? heard.p : null, profit, credits: G.ship.credits });
+  // the trade goes in the log (the Libreta), with where and what it earned
+  const where = STATIONS[st].name, n = Math.abs(qty);
+  if (qty > 0) note(`Compraste ${n} de ${goodName(g)} en ${where} por ${cr(r.total)} (${cr(r.avg)} cada uno).`);
+  else if (profit >= 0) note(`Vendiste ${n} de ${goodName(g)} en ${where} por ${cr(r.total)} (${cr(r.avg)} cada uno): ganaste ${cr(profit)}.`, "good");
+  else note(`Vendiste ${n} de ${goodName(g)} en ${where} por ${cr(r.total)} (${cr(r.avg)} cada uno): perdiste ${cr(-profit)}.`, "bad");
   S.msg = msg;
   save();
   render();
@@ -459,12 +494,14 @@ function renderStatus() {
   el.innerHTML = `
     <span title="Créditos"><b>${cr(G.ship.credits)}</b></span>
     <span title="Bodega: unidades que llevas y capacidad">Bodega <b>${cargoN()}/${G.ship.hold}</b></span>
-    <span title="Turnos de la sesión">Turno <b>${W().turn - W().start}/${SESSION_TURNS}</b></span>
+    ${libre() ? `<span title="Modo libre: saltos sin límite">Turno <b>${W().turn - W().start}</b></span>` : `<span title="Saltos de la carrera">Turno <b>${W().turn - W().start}/${SESSION_TURNS}</b></span>`}
     <span title="Índice de oído en Rumbo: sube cuando entiendes clips nuevos mejor de lo esperado">Índice <b>${shown(R.th)}${provisional(R) ? "?" : ""}</b></span>`;
 }
 
 function render() {
   renderStatus();
+  // music only where no clip can play: not on the listening screens
+  music.allow(!((S.view === "clip" && S.clip) || (S.view === "tx" && S.tx)));
   if (!CLIPS.length) { screen.innerHTML = `<section class="card"><h2>Falta el banco de clips</h2><p>No encontré <code>media/rumbo/bank.json</code>. Constrúyelo con <code>scripts/rumbo/</code> (ver el README).</p></section>`; return; }
   if (S.view === "end") return renderEnd();
   if (!G.session) return renderIntro();
@@ -476,20 +513,37 @@ function render() {
 }
 
 function renderIntro() {
-  const h = G.history[G.history.length - 1];
+  const L = G.libre?.ship, best = bestRuns();
   screen.innerHTML = `<section class="card intro">
     ${art("bachue")}
-    <h2>${h ? "Otra sesión de comercio" : "Rumbo"}</h2>
+    <h2>Rumbo</h2>
     <p>Comercias entre tres estaciones. Los precios, los chismes y los contratos solo llegan por audio: quien entiende primero y bien, gana.</p>
     <ul>
       <li><b>Radio de la estación</b> (gratis): los precios de hoy, dichos rápido. Anótalos en el tablero.</li>
       <li><b>Cantina</b> (un trago, ${cr(COST.drink)}): un chisme sobre algo que va a pasar. Ojo con qué tan seguro está quien lo cuenta.</li>
       <li><b>Contratos</b>: un cliente dice qué quiere, cuánto, adónde, en cuántos saltos, cuánto paga y la multa.</li>
     </ul>
-    <p>Cada clip se oye una vez gratis; otra vez cuesta ${cr(COST.replay)}, despacio ${cr(COST.slow)}. Compras y vendes al precio real, no al que creíste oír. Una sesión dura ${SESSION_TURNS} saltos.</p>
-    ${h ? `<p class="dim">Llevas ${cr(G.ship.credits)} y estás en ${STATIONS[here()].name}. Última sesión: ${cr(h.worth0)} → ${cr(h.worth1)}.</p>` : ""}
-    <button class="primary" id="startBtn">Empezar sesión</button>
+    <p>Cada clip se oye una vez gratis; otra vez cuesta ${cr(COST.replay)}, despacio ${cr(COST.slow)}. Compras y vendes al precio real, no al que creíste oír.</p>
+    <div class="modes">
+      <div class="card mode">
+        <h3>Carrera</h3>
+        <p>${SESSION_TURNS} saltos desde ${STATIONS[START.station].name}, con ${cr(START.credits)} y la bodega vacía. Cuenta lo que ganes: tus carreras se comparan entre sí, y muestran qué tan bien oyes.</p>
+        <button class="primary" data-start="carrera">Empezar una carrera</button>
+      </div>
+      <div class="card mode">
+        <h3>Modo libre</h3>
+        <p>Sin límite de saltos. Tu fortuna te espera de una vez a la otra.</p>
+        ${L ? `<p class="dim">Te esperan ${cr(L.credits)} en ${STATIONS[L.at].name}.</p>` : ""}
+        <button data-start="libre">${L ? "Seguir en el modo libre" : "Empezar el modo libre"}</button>
+      </div>
+    </div>
+    ${best.length ? `<h3>Tus mejores carreras</h3><ol class="runs">${best.map(runItem).join("")}</ol>` : ""}
   </section>`;
+}
+// one run in a list of the best: what it made, and when
+function runItem(h) {
+  const d = h.worth1 - h.worth0;
+  return `<li><b class="${d >= 0 ? "good" : "bad"}">${d >= 0 ? "+" : ""}${cr(d)}</b> <span class="dim">· carrera ${h.n} · ${h.date}</span></li>`;
 }
 
 function boardRows(st, interactive = false) {
@@ -501,6 +555,34 @@ function boardRows(st, interactive = false) {
     const src = !e ? "" : e.src === "público" ? "se comenta en el muelle" : e.src === "recibo" ? "de tu recibo" : "lo que oíste";
     return `<tr class="${e && G.turn - e.t > 0 ? "old" : ""}"><td>${cap(goodName(g))}</td><td class="num">${was}${p}</td><td class="age">${e ? `${ageText(e.t)} · ${src}` : "sin dato"}</td>${interactive ? `<td>${G.ship.cargo[g]?.qty || ""}</td>` : ""}</tr>`;
   }).join("");
+}
+// the contract offer's aid: what you know of the prices at the other stations (and here, to compare)
+function pricesElsewhere(st) {
+  const cols = [st, ...STATION_IDS.filter((k) => k !== st)];
+  const cell = (k, g) => {
+    const e = G.board[k]?.[g];
+    return e ? `${e.src === "público" ? "≈ " : ""}${nf.format(e.p)}<span class="age">${ageText(e.t)}</span>` : "—";
+  };
+  return `<div class="elsewhere">
+    <h3>Precios aquí y en las otras estaciones</h3>
+    <p class="dim small">Lo que tienes anotado de cada estación; cada una tiene sus propios precios.</p>
+    <table class="board"><thead><tr><th>Mercancía</th>${cols.map((k) => `<th>${k === st ? "Aquí" : STATIONS[k].name}</th>`).join("")}</tr></thead>
+    <tbody>${GOOD_IDS.map((g) => `<tr><td>${cap(goodName(g))}</td>${cols.map((k) => `<td class="num">${cell(k, g)}</td>`).join("")}</tr>`).join("")}</tbody></table>
+  </div>`;
+}
+// the station screen's pop-out: the same table as the contract offer's, over the screen
+function popPrices() {
+  let d = document.getElementById("pricesPop");
+  if (!d) {
+    d = document.createElement("dialog");
+    d.id = "pricesPop";
+    d.className = "card pop";
+    // a click on the backdrop (outside the card) closes it, as Escape does
+    d.addEventListener("click", (e) => { if (e.target === d || e.target.closest("[data-close]")) d.close(); });
+    document.body.append(d);
+  }
+  d.innerHTML = `<button class="ghost close" data-close aria-label="Cerrar">✕</button>${pricesElsewhere(here())}`;
+  d.showModal();
 }
 function recordOf(sp) {
   const r = G.speakers[sp];
@@ -523,9 +605,10 @@ function renderStation() {
     ${due.map((k) => `<div class="card deliver"><b>${SPEAKERS[k.client].name}</b> te espera aquí: ${k.terms.qty} de ${goodName(k.terms.good)}. <button class="primary" data-deliver="${k.clip}">Entregar</button></div>`).join("")}
     <div class="grid">
       <div class="card">
-        <h3>Tablero de precios</h3>
+        <h3>Precios de esta estación</h3>
         <table class="board"><thead><tr><th>Mercancía</th><th>Precio</th><th>Visto</th></tr></thead><tbody>${boardRows(st)}</tbody></table>
-        <p class="dim small">El tablero solo muestra lo que tú confirmaste. Los precios nuevos están en el audio.</p>
+        <p class="dim small">Solo valen aquí: cada estación tiene sus propios precios. El tablero solo muestra lo que tú confirmaste. Los precios nuevos están en el audio.</p>
+        <button class="ghost small" data-pop="prices">Ver los precios de las otras estaciones</button>
       </div>
       <div class="card sources">
         <h3>Escuchar</h3>
@@ -555,14 +638,14 @@ function renderStation() {
       <div class="card">
         <h3>Libreta</h3>
         ${s.rumors.filter((r) => r.notes).map((r) => `<p class="rnote ${r.resolved ? (r.truth ? "good" : "bad") : ""}"><b>${SPEAKERS[r.speaker].name}</b> (turno ${r.told - w.start}): ${EVENTS[r.notes.event].what}, en ${STATIONS[r.notes.station].name}. Dijo: ${CERTAINTY[r.notes.certainty].label.toLowerCase()}.${r.resolved ? (r.truth ? " Pasó." : " No pasó.") : ""}</p>`).join("") || `<p class="dim">Lo que te cuenten en la cantina queda aquí, con lo que anotaste.</p>`}
-        ${s.notes.slice(0, 8).map((n) => `<p class="note ${n.kind}"><span class="dim">Turno ${n.turn}:</span> ${n.text}</p>`).join("")}
+        ${s.notes.slice(0, 12).map((n) => `<p class="note ${n.kind}"><span class="dim">Turno ${n.turn}:</span> ${n.text}</p>`).join("")}
       </div>
     </div>
     ${st === TRANSMISSION.at ? archiveHtml() : ""}
     <div class="actions">
       <button class="primary" data-go="market">Mercado</button>
       <button class="primary" data-go="map">${turnsLeft() > 0 ? "Saltar a otra estación" : "Ver el mapa"}</button>
-      <button class="ghost" id="endBtn">Terminar la sesión</button>
+      <button class="ghost" id="endBtn">${libre() ? "Hacer una pausa" : "Terminar la carrera"}</button>
     </div>
   </section>`;
 }
@@ -628,7 +711,8 @@ function renderClip() {
         <label><span>Plazo</span><input name="deadline" placeholder="saltos"></label>
         <label><span>Pago</span><input name="pay" placeholder="créditos"></label>
         <label><span>Multa</span><input name="penalty" placeholder="créditos"></label>
-        <div class="row"><button class="primary" name="accept" value="1" ${C.plays ? "" : "disabled"}>Aceptar</button><button class="ghost" name="accept" value="0" ${C.plays ? "" : "disabled"}>Rechazar</button></div></form>`,
+        <div class="row"><button class="primary" name="accept" value="1" ${C.plays ? "" : "disabled"}>Aceptar</button><button class="ghost" name="accept" value="0" ${C.plays ? "" : "disabled"}>Rechazar</button></div></form>
+        ${pricesElsewhere(st)}`,
   }[c.kind];
   screen.innerHTML = `<section class="card clip">
     <button class="ghost back" data-go="station">← Volver a la estación</button>
@@ -663,9 +747,9 @@ function renderMarket() {
   screen.innerHTML = `<section class="card market">
     <button class="ghost back" data-go="station">← Volver a la estación</button>
     <h2>Mercado de ${STATIONS[st].name}</h2>
-    <p class="dim small">Las cuentas se hacen con lo que tú anotaste. La compra o la venta se cierra al precio real, y cada unidad lo mueve un 1%.</p>
+    <p class="dim small">Estos son los precios de ${STATIONS[st].name}: cada estación tiene los suyos. Las cuentas se hacen con lo que tú anotaste. La compra o la venta se cierra al precio real: el muelle te vende un 3% por encima y te compra un 3% por debajo, y cada unidad mueve el precio un 1%.</p>
     ${S.msg ? `<p class="msg">${esc(S.msg)}</p>` : ""}
-    <table class="mkt"><thead><tr><th>Mercancía</th><th>Tu precio</th><th>Llevas</th><th>Cantidad</th><th></th></tr></thead><tbody>${rows}</tbody></table>
+    <table class="mkt"><thead><tr><th>Mercancía</th><th>Tu precio aquí</th><th>Llevas</th><th>Cantidad</th><th></th></tr></thead><tbody>${rows}</tbody></table>
     <p>Créditos: <b>${cr(G.ship.credits)}</b> · Bodega: <b>${cargoN()}/${G.ship.hold}</b></p>
     ${st === HOLD_UPGRADE.at && G.ship.hold < HOLD_UPGRADE.hold ? `<p><button id="upgradeBtn">Ampliar la bodega a ${HOLD_UPGRADE.hold} unidades · ${cr(HOLD_UPGRADE.cost)}</button></p>` : ""}
   </section>`;
@@ -680,7 +764,7 @@ function renderMap() {
   screen.innerHTML = `<section class="card map">
     <button class="ghost back" data-go="station">← Volver a la estación</button>
     <h2>Mapa de la ruta</h2>
-    <p>${left > 0 ? `Te quedan <b>${left}</b> ${left === 1 ? "salto" : "saltos"} en esta sesión. Cada salto es un turno: los precios se mueven.` : "Se acabaron los saltos de esta sesión."}</p>
+    <p>${libre() ? "Modo libre: no hay límite de saltos. Cada salto es un turno: los precios se mueven." : left > 0 ? `Te quedan <b>${left}</b> ${left === 1 ? "salto" : "saltos"} en esta carrera. Cada salto es un turno: los precios se mueven.` : "Se acabaron los saltos de esta carrera."}</p>
     <svg viewBox="0 0 380 200" class="route">${line("tequendama", "bachue")}${line("bachue", "iguaque")}${line("tequendama", "iguaque")}
       ${STATION_IDS.map((k) => `<g class="node ${k === st ? "here" : ""}"><circle cx="${pos[k][0]}" cy="${pos[k][1]}" r="${k === st ? 14 : 10}"/><text x="${pos[k][0]}" y="${pos[k][1] + 30}">${STATIONS[k].name}</text></g>`).join("")}</svg>
     <div class="grid three">${STATION_IDS.map((k) => `<div class="card mini">
@@ -688,7 +772,7 @@ function renderMap() {
       <table class="board">${boardRows(k)}</table>
       ${k === st ? `<p class="dim">Estás aquí.</p>` : `<button class="primary" data-jump="${k}" ${left > 0 && G.ship.credits >= fuel(st, k) ? "" : "disabled"}>Saltar · ${cr(fuel(st, k))}</button>`}
     </div>`).join("")}</div>
-    ${left <= 0 ? `<p><button class="primary" id="endBtn">Cerrar la sesión</button></p>` : ""}
+    ${left <= 0 ? `<p><button class="primary" id="endBtn">Cerrar la carrera</button></p>` : ""}
   </section>`;
 }
 
@@ -703,14 +787,19 @@ function renderEnd() {
   const L = G.last;
   if (!L) { S.view = "station"; return render(); }
   const d = L.worth1 - L.worth0;
-  const hist = G.history.slice(-6);
+  const run = L.mode !== "libre";
+  const hist = G.history.filter((h) => h.mode === "libre").slice(-6), best = bestRuns();
+  const rank = run ? best.findIndex((h) => h.mode === "carrera" && h.n === L.n) : -1;
   screen.innerHTML = `<section class="card end">
-    <h2>Fin de la sesión ${L.n}</h2>
+    <h2>${run ? `Fin de la carrera ${L.n}` : "Pausa en el modo libre"}</h2>
     <p class="big">${cr(L.worth0)} → <b>${cr(L.worth1)}</b> <span class="${d >= 0 ? "good" : "bad"}">${d >= 0 ? "+" : ""}${cr(d)}</span></p>
     <p class="dim">El patrimonio cuenta tus créditos y la carga al precio real del puerto. ${L.turns} ${L.turns === 1 ? "turno" : "turnos"}${L.cancelled ? `; ${L.cancelled} contrato${L.cancelled === 1 ? " quedó cancelado" : "s quedaron cancelados"} sin multa` : ""}.</p>
     ${L.best ? `<p>Mejor negocio: ${L.best.contract ? "un contrato de" : "vender"} ${Math.abs(L.best.qty)} de ${goodName(L.best.g)} en ${STATIONS[L.best.st].name}, ganancia ${cr(L.best.profit)}.</p>` : ""}
     <p>Índice de oído en Rumbo: ${L.rating0 != null ? `${shown(L.rating0)} → ` : ""}<b>${shown(G.rating.th)}</b>${provisional(G.rating) ? " (provisional)" : ""}.</p>
-    ${hist.length > 1 ? `<p class="dim small">Ganancia por turno en tus últimas sesiones: ${hist.map((h) => `${h.perTurn >= 0 ? "+" : ""}${nf.format(h.perTurn)}`).join(" · ")}</p>` : ""}
+    ${run && rank === 0 && best.length > 1 ? `<p class="good"><b>¡Tu mejor carrera!</b></p>` : ""}
+    ${run && best.length ? `<h3>Tus mejores carreras</h3><ol class="runs">${best.map((h, i) => runItem(h).replace("<li>", i === rank ? '<li class="this">' : "<li>")).join("")}</ol>` : ""}
+    ${!run ? `<p class="dim">Tu nave te espera en ${STATIONS[here()].name} con ${cr(G.ship.credits)}${E.cargoCount(G.ship) ? " y su carga" : ""}.</p>` : ""}
+    ${!run && hist.length > 1 ? `<p class="dim small">Ganancia por turno en tus últimas pausas del modo libre: ${hist.map((h) => `${h.perTurn >= 0 ? "+" : ""}${nf.format(h.perTurn)}`).join(" · ")}</p>` : ""}
     <h3>${L.log.length ? "Lo que se te escapó" : "No se te escapó nada"}</h3>
     ${L.log.map((e, i) => { if (e.kind === "tx") return `<div class="lesson">
       <button class="ghost" data-txreplay="${esc(e.id)}">▶</button>
@@ -722,7 +811,7 @@ function renderEnd() {
       <div><p class="dim small">${{ broadcast: "Radio", rumor: "Cantina", contract: "Contrato" }[e.kind]} · ${SPEAKERS[c.speaker].name}</p>
       <p class="transcript" translate="no">${esc(c.text)}</p>
       <p class="small">${answerText(e)}</p></div></div>` : ""; }).join("")}
-    <p><button class="primary" id="startBtn">Nueva sesión</button></p>
+    <p class="row"><button class="primary" data-start="carrera">${run ? "Otra carrera" : "Empezar una carrera"}</button><button data-start="libre">${run ? (G.libre ? "Seguir en el modo libre" : "Empezar el modo libre") : "Seguir en el modo libre"}</button></p>
   </section>`;
 }
 
@@ -730,9 +819,10 @@ function renderEnd() {
 screen.addEventListener("click", (e) => {
   const t = e.target.closest("button");
   if (!t || t.disabled) return;
-  if (t.id === "startBtn") { startSession(); S.view = "station"; return render(); }
+  if (t.dataset.pop === "prices") return popPrices();
+  if (t.dataset.start) { startSession(t.dataset.start); S.view = "station"; return render(); }
   if (t.dataset.go) { stop(audioEl); S.view = t.dataset.go; if (t.dataset.go === "station") { S.clip = null; S.tx = null; } return render(); }
-  if (t.id === "endBtn") { if (turnsLeft() > 0 && !confirm("¿Terminar la sesión ahora?")) return; return endSession(); }
+  if (t.id === "endBtn") { if (!libre() && turnsLeft() > 0 && !confirm("¿Terminar la carrera ahora? Cuenta lo que llevas ganado.")) return; return endSession(); }
   if (t.dataset.src === "broadcast") return openClip(BY_ID[ses().visit.broadcast], "broadcast");
   if (t.dataset.src === "contract") return openClip(BY_ID[ses().visit.offer], "contract");
   if (t.dataset.drink) return buyDrink(t.dataset.drink);
@@ -757,6 +847,7 @@ screen.addEventListener("click", (e) => {
   if (t.id === "upgradeBtn") {
     if (G.ship.credits < HOLD_UPGRADE.cost) return toast("No te alcanzan los créditos.");
     G.ship.credits -= HOLD_UPGRADE.cost; G.ship.hold = HOLD_UPGRADE.hold;
+    note(`Ampliaste la bodega a ${HOLD_UPGRADE.hold} unidades por ${cr(HOLD_UPGRADE.cost)}.`);
     S.msg = `Tu bodega ahora carga ${HOLD_UPGRADE.hold} unidades.`;
     save();
     return render();
@@ -783,11 +874,27 @@ screen.addEventListener("input", (e) => {
   row.querySelector("[data-buy]").disabled = !n;
   row.querySelector("[data-sell]").disabled = !n || !(G.ship.cargo[g]?.qty);
 });
+// ---------------------------------------------------------------- music: on/off and the track, in the header
+// Any clip playing (a lesson's ▶ on the end screen too) hushes it.
+audioEl.addEventListener("play", () => music.hush(true));
+for (const ev of ["pause", "ended", "error"]) audioEl.addEventListener(ev, () => music.hush(false));
+function renderMusic() {
+  const b = $("#musicBtn");
+  b.setAttribute("aria-pressed", String(music.on));
+  b.classList.toggle("off", !music.on);
+  b.title = music.on ? "Música: sí (apagar)" : "Música: no (encender)";
+  $("#trackName").textContent = music.track.name;
+  $("#trackBtn").disabled = !music.on;
+}
+$("#musicBtn").onclick = () => { music.toggle(); renderMusic(); };
+$("#trackBtn").onclick = () => { music.nextTrack(); renderMusic(); };
+renderMusic();
 $("#langBtn").textContent = lang() === "es" ? "English" : "Español";
 $("#langBtn").onclick = () => setLang(lang() === "es" ? "en" : "es");
-if (CFG.online) { $("#listenLink").hidden = true; $("#epLink").hidden = true; }
+// served by the hub (hub.mjs) under /rumbo/: the ⌂ link goes to the page of all the games
+if (/\/rumbo\/[^/]*$/.test(location.pathname)) document.body.classList.add("hubbed");
 
 // debugging, as window.leyendas: S, G, E and the renderers
-window.rumbo = { S, get G() { return G; }, E, W, render, BY_ID, CLIPS, diffOf, LEY, reset: () => { G = fresh(); G.ship.tx = []; save(); render(); } };
+window.rumbo = { S, get G() { return G; }, E, W, render, BY_ID, CLIPS, diffOf, LEY, music, reset: () => { G = fresh(); G.ship.tx = []; save(); render(); } };
 await startI18n();
 render();
