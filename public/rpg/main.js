@@ -31,6 +31,8 @@ document.addEventListener("focusout", () => document.body.classList.remove("typi
 
 let ch = store.get("rpg", null);
 const S = { ep: null, T: null, lines: [], view: "town", F: null, alembic: [], loot: null };
+// under the hub (http://…/leyendas/rpg.html) the top left links home (all the games) and Rumbo
+if (/\/leyendas\/[^/]*$/.test(location.pathname)) document.body.classList.add("hubbed");
 
 const save = () => store.set("rpg", ch);
 const stats = () => E.charStats(ch);
@@ -240,8 +242,6 @@ async function loadEpisode(id) {
   S.base = S.T.segments.map((s, i) => (playable({ ...s, flagged: undefined }) ? i : -1)).filter((i) => i >= 0);
   useEpisodeZones(); save();
   audio.src = `media/${encodeURIComponent(id)}/audio.mp3`;
-  $("#listenLink").href = `./?ep=${encodeURIComponent(id)}`;
-  $("#dictLink").href = `play.html?ep=${encodeURIComponent(id)}`;
 }
 // ---------- fixed passages ----------
 // Each zone is a fixed stretch of the episode: every group has the same 6 lines and the boss
@@ -401,12 +401,25 @@ function buildQueue(slot = {}) {
   // opening lines while the later ones go unheard
   const M = mastery();
   const rank = (e) => (exMastered(e) || lineMastered(e.si) ? 2 : M[exKey(e)] != null ? 1 : 0);
-  if (fight || scoreKind() !== "cloze") return bossMix([0, 1, 2].flatMap((r) => all.filter((e) => rank(e) === r)), fight);
   // filling the gaps: each one's second pass, other words missing, two exercises after its first
-  const both = [];
-  all.forEach((e, k) => { both.push(e); if (k >= 2 && hasSecond(all[k - 2])) both.push({ ...all[k - 2], v: 1 }); });
-  for (const e of all.slice(-2)) if (hasSecond(e)) both.push({ ...e, v: 1 });
-  return bossMix([0, 1, 2].flatMap((r) => both.filter((e) => rank(e) === r)), fight);
+  const twice = (list) => {
+    if (fight || scoreKind() !== "cloze") return list;
+    const both = [];
+    list.forEach((e, k) => { both.push(e); if (k >= 2 && hasSecond(list[k - 2])) both.push({ ...list[k - 2], v: 1 }); });
+    for (const e of list.slice(-2)) if (hasSecond(e)) both.push({ ...e, v: 1 });
+    return both;
+  };
+  const own = twice(all), by = (list, r) => list.filter((e) => rank(e) === r);
+  // Before falling back on lines you've mastered, a fight borrows the rest of the zone's (this descent's)
+  // unmastered ones: the missed first, then the unheard. Otherwise, once a group's few open lines are done
+  // or resting, every fight of it is lines you already know (2026-11-28: half the fights of a cleared zone).
+  let borrowed = [];
+  if (!fight && !S.zone.dynamic && !S.zone.review) {
+    const mine = new Set(lines);
+    const other = zoneLines(S.zone, zp.depth || 0).filter((si) => !mine.has(si) && !S.T.segments[si].flagged && !lineMastered(si));
+    borrowed = twice(other.flatMap((si) => chunks(si, E.diffOf(ch).maxWords))).filter((e) => rank(e) < 2).map((e) => ({ ...e, borrowed: 1 }));
+  }
+  return bossMix([...by(own, 0), ...by(own, 1), ...by(borrowed, 1), ...by(borrowed, 0), ...by(own, 2)], fight);
 }
 // A zone's boss brings the lines of its stretch you haven't mastered: the ones you've never heard
 // (in story order) taking turns with the ones that have cost you most (weighted by how much they've
@@ -480,10 +493,13 @@ function bossMix(own, course) {
   out.misses = picked.length;
   return out;
 }
-// When each line (or chunk, or card) was last missed: it rests a while before coming back.
-const REST_MS = 5 * 60 * 1000;
+// When each line (or chunk, or card) was last missed: it rests a while before coming back, 5 minutes or
+// REST_LINES other lines answered, whichever comes first (missN: ch.stats.lines at the miss). Fights are
+// short, so 5 minutes alone left the last few open lines resting and the fights filled with known ones.
+const REST_MS = 5 * 60 * 1000, REST_LINES = 4;
 const missAt = () => ((ch.missAt ||= {})[S.ep] ||= {});
-const resting = (e) => Date.now() - (missAt()[exKey(e)] || 0) < REST_MS;
+const missN = () => ((ch.missN ||= {})[S.ep] ||= {});
+const resting = (e) => { const k = exKey(e); return Date.now() - (missAt()[k] || 0) < REST_MS && !(ch.stats.lines - (missN()[k] ?? -1e9) >= REST_LINES); };
 const exWords = () => (S.F.ex.card ? S.F.ex.card.words : S.T.segments[S.F.si].words.slice(S.F.ex.a, S.F.ex.b));
 const exText = () => exWords().map((w) => w.w).join(" ");
 
@@ -585,8 +601,23 @@ function showPlaying() {
 for (const el of [audio, cardAudio]) for (const ev of ["pause", "ended", "error"]) el.addEventListener(ev, () => { if (playing?.el === el) markDone(); });
 
 // ---------- HUD ----------
+// the Índice de oído in the header: the rating for how you're playing now (by your weapon), both in its tooltip
+function renderScore() {
+  const b = $("#scoreBtn");
+  if (!b) return;
+  if (!ch?.rating) return void (b.hidden = true);
+  const R = ch?.rating, k = scoreKind() === "cloze" && R?.cloze?.n ? "cloze" : R?.dict?.n ? "dict" : R?.cloze?.n ? "cloze" : null;
+  b.hidden = !k;
+  if (!k) return;
+  const v = RT.shown(R[k].th), prov = RT.provisional(R[k]);
+  const html = `<span class="sk">${k === "cloze" ? "Huecos" : "Dictado"}</span> <b>${v}</b>${prov ? "<i>?</i>" : ""}`;
+  if (b._html !== html) { b.innerHTML = html; b._html = html; }
+  b.title = `Índice de oído: ${[["dict", "Dictado"], ["cloze", "Huecos"]].filter(([q]) => R[q]?.n).map(([q, name]) => `${name} ${RT.shown(R[q].th)}${RT.provisional(R[q]) ? " (provisional)" : ""}`).join(", ")}. Clic para verlo.`;
+  b.onclick = () => show("oido");
+}
 function renderHud() {
   if (!ch) return;
+  renderScore();
   const st = stats();
   ch.life = Math.min(ch.life, st.maxLife);
   ch.mana = Math.min(ch.mana, st.maxMana);
@@ -760,7 +791,7 @@ function tooltipHtml(it, compare = true) {
     out += `<div class="tline dim">Un conjunto rúnico despierta cuando todas sus runas están en un mismo objeto blanco (normal, superior o gastado), en cualquier orden.</div>`;
     return out + `<div class="tsub">Valor: ${E.itemValue(it)} de oro</div>`;
   }
-  if (it.kind === "relic") return out + `<div class="tsub" style="color:${color}">Reliquia · muy rara</div><div class="tline">En la aldea, en el Montón: por cada ${MOUND_STEP} gemas perfectas del montón, un objeto mítico, una mascota o una montura. Se gasta al usarlo; las gemas que sobren se quedan.</div><div class="tsub">No se vende</div>`;
+  if (it.kind === "relic") return out + `<div class="tsub" style="color:${color}">Reliquia · muy rara</div><div class="tline">En la aldea, en el Montón: por cada ${MOUND_STEP} gemas perfectas del montón, un objeto mítico, o una mascota o una montura de nivel alto (por encima de la mejor que hayas tenido). Se gasta al usarlo; las gemas que sobren se quedan.</div><div class="tsub">No se vende</div>`;
   if (it.kind === "potion") {
     const P = POTIONS[it.potion];
     const txt = it.potion === "life" ? `Recupera ${P.heal[it.tier]} de vida` : it.potion === "mana" ? `Recupera ${P.mana[it.tier]} de maná` : "Recupera el 40% de vida y maná";
@@ -1204,7 +1235,7 @@ function listProps(it) {
     return it.potion === "life" ? `Recupera ${P.heal[it.tier]} de vida` : it.potion === "mana" ? `Recupera ${P.mana[it.tier]} de maná` : "Recupera el 40% de vida y maná";
   }
   if (it.kind === "runa") return [["w", "Arma"], ["a", "Armadura"], ["o", "Escudo"]].map(([k, l]) => `<div><span class="dim">${l}:</span> ${esc(E.propText(...RUNA[it.runa][k]))}</div>`).join("");
-  if (it.kind === "relic") return `En el Montón: cada ${MOUND_STEP} gemas perfectas, un mítico, una mascota o una montura`;
+  if (it.kind === "relic") return `En el Montón: cada ${MOUND_STEP} gemas perfectas, un mítico o una mascota o montura de nivel alto`;
   if (it.unid) return `<span class="unid">Sin identificar</span>`;
   let out = Object.entries(it.props).sort((a, b) => E.PROP_ORDER(a[0]) - E.PROP_ORDER(b[0])).map(([k, v]) => `<div>${esc(E.propText(k, v))}</div>`).join("");
   if (it.set) { const st = SETS.find((x) => x.id === it.set); out += `<div style="color:${RARITY[st.tier || "set"].color}">${esc(st.name)}</div>`; }
@@ -1470,6 +1501,20 @@ function dropTally() {
 const recentErrors = [];
 addEventListener("error", (e) => { recentErrors.push({ t: Date.now(), msg: String(e.message), at: `${e.filename}:${e.lineno}:${e.colno}`, stack: e.error?.stack?.slice(0, 1500) }); if (recentErrors.length > 30) recentErrors.shift(); });
 addEventListener("unhandledrejection", (e) => { recentErrors.push({ t: Date.now(), msg: String(e.reason?.message || e.reason), stack: e.reason?.stack?.slice(0, 1500) }); if (recentErrors.length > 30) recentErrors.shift(); });
+// How heavy the page is, once a minute for the last 3 hours: to see what builds up in a long session.
+// longMs: time the page was busy in tasks over 50 ms that minute; nodes: elements in the page (and in
+// memory, detached ones included, where the browser says); anims: looping animations running.
+const perfLog = [];
+let longMs = 0, longN = 0, longMax = 0;
+try { new PerformanceObserver((l) => { for (const e of l.getEntries()) { longMs += e.duration; longN++; longMax = Math.max(longMax, e.duration); } }).observe({ type: "longtask", buffered: false }); } catch { /* not in this browser */ }
+setInterval(() => {
+  perfLog.push({ t: Date.now(), view: S.view, zone: S.zone?.id ?? null, hidden: document.hidden, focus: document.hasFocus(),
+    longMs: Math.round(longMs), longN, longMax: Math.round(longMax), nodes: document.getElementsByTagName("*").length,
+    anims: document.getAnimations().filter((a) => a.effect?.getTiming().iterations === Infinity).length,
+    heapMB: performance.memory ? Math.round(performance.memory.usedJSHeapSize / 1e6) : null, music: MUSIC.isOn(), calm: document.body.classList.contains("calm") });
+  if (perfLog.length > 180) perfLog.shift();
+  longMs = longN = longMax = 0;
+}, 60000);
 function lootOdds(st, D, N0 = 20000) {
   // per piece of gear from an ordinary monster / a champion / a boss, with your magic find and difficulty
   const out = {};
@@ -1495,6 +1540,7 @@ function exportDebug() {
     lootOdds: lootOdds(st, D),
     history: ch.stats, zones: ch.zones, zoneRewards: ch.zoneRewards,
     errors: recentErrors,
+    perf: { since: perfLog[0]?.t ?? null, minutes: perfLog },
   };
   const blob = new Blob([JSON.stringify(data, null, 1)], { type: "application/json" });
   const a = document.createElement("a"), d = new Date(), pad = (n) => String(n).padStart(2, "0");
@@ -1584,7 +1630,7 @@ function shirtShelf() {
 function renderInv() {
   const s = ch.swap;
   $("#invPanel").innerHTML = `
-    <div class="ptitle"><div>Inventario</div><span class="goldamt" title="Oro">${icon("coins-pile", "#e2b84a")}${ch.gold} de oro</span><button id="invSort" class="ghost small" ${ch.inv.length > 1 ? "" : "disabled"} title="Ordena la bolsa: equipo (de mejor a peor rareza, por tipo, de más nivel a menos), gemas, pociones">Ordenar</button><button id="invList" class="ghost small" title="Todo en una tabla, sin pasar el ratón por encima">Ver como lista</button><button class="x" data-close="#invPanel" aria-label="Cerrar">×</button></div>
+    <div class="ptitle"><div>Inventario</div><span class="goldamt" title="Oro">${icon("coins-pile", "#e2b84a")}${ch.gold} de oro</span><button id="invSort" class="ghost small" ${ch.inv.length > 1 ? "" : "disabled"} title="Ordena la bolsa: equipo (de mejor a peor rareza, por tipo, de más nivel a menos), gemas, pociones">Ordenar</button><button id="invList" class="ghost small" title="Todo en una tabla, sin pasar el ratón por encima">Lista</button><button class="x" data-close="#invPanel" aria-label="Cerrar">×</button></div>
     <div class="doll">
       <div class="doll-portrait" id="dollFig"><span class="dolllvl" title="Nivel ${ch.level}">${ch.level}</span></div>
       ${slotCell(`weapon${s}`, "Arma", "w")}
@@ -1617,6 +1663,7 @@ function show(view) {
   // the streak lasts through the village too: it ends only when you miss or fall
   closeMenu(); tip.hidden = true;
   $("#hud").hidden = !ch || view === "create";
+  renderScore();
   ({ create: renderCreate, town: renderTown, map: renderMap, fight: renderFight, dead: renderDead, oido: renderOido })[view]();
   renderHud();
   placeMusic();
@@ -1855,7 +1902,7 @@ function moundPanel() {
   const types = Object.keys(GEMS);
   const relics = [...ch.inv, ...(ch.stash || [])].filter((x) => x.kind === "relic"), k = Math.floor(M.length / MOUND_STEP);
   const transform = `<div class="moundrelic${relics.length ? " have" : ""}">${itemIco(E.makeRelic())}<div><b style="color:${RARITY.relic.color}">Transformador del montón</b>
-    <span class="dim">${relics.length ? `Tienes ${relics.length}. ` : "Cae muy rara vez, sobre todo de los jefes. "}Por cada ${MOUND_STEP} gemas perfectas del montón: un objeto mítico, una mascota o una montura. Se gasta al usarlo.${k ? ` Ahora daría ${k} ${k === 1 ? "premio" : "premios"}${M.length % MOUND_STEP ? ` y quedarían ${M.length % MOUND_STEP} gemas` : ""}.` : ` Te faltan ${MOUND_STEP - (M.length % MOUND_STEP)} gemas para el primero.`}</span></div>
+    <span class="dim">${relics.length ? `Tienes ${relics.length}. ` : "Cae muy rara vez, sobre todo de los jefes. "}Por cada ${MOUND_STEP} gemas perfectas del montón: un objeto mítico, o una mascota o una montura de dos niveles por encima de la mejor que hayas tenido (de nivel ${MOUND_MIN_LVL} como mínimo). Se gasta al usarlo.${k ? ` Ahora daría ${k} ${k === 1 ? "premio" : "premios"}${M.length % MOUND_STEP ? ` y quedarían ${M.length % MOUND_STEP} gemas` : ""}.` : ` Te faltan ${MOUND_STEP - (M.length % MOUND_STEP)} gemas para el primero.`}</span></div>
     <button id="moundGo" class="primary" ${relics.length && k ? "" : "disabled"}>Transformar el montón</button></div>`;
   return `${transform}<div class="row">${massGemButton()}</div><p class="dim">Al montón se echan gemas perfectas. Solas no dan nada: se quedan ahí, una encima de otra. ${touch() ? "Toca" : "Clic en"} una gema perfecta de la bolsa para echarla, o usa los botones.</p>
     <h3 class="rwtitle">${M.length ? `${M.length} ${M.length === 1 ? "gema perfecta" : "gemas perfectas"} en el montón` : "El montón está vacío"}</h3>
@@ -1864,8 +1911,11 @@ function moundPanel() {
       return `<div class="ware">${itemIco(tmp)}<div><b style="color:${E.itemColor(tmp)}">${esc(E.itemName(tmp))}</b><span class="dim">${n ? `tienes ${n}` : "no tienes"}</span></div><button data-throw="${g}" ${n ? "" : "disabled"}>Echar una</button>${n > 1 ? `<button data-throw="${g}" data-all="1">Echar las ${n}</button>` : ""}</div>`; }).join("")}</div>`;
 }
 // The transformer: every MOUND_STEP gems (the last thrown first, so the heap shrinks from the top) become
-// one prize: a mythic, a pet or a mount, a third each (only kinds you can still get: a pet or mount you don't have)
-const MOUND_STEP = 100;
+// one prize: a mythic, a pet or a mount, a third each. Fights drop low-level animals often enough, so the
+// Montón's are rare ones: always two levels above the best of that kind you've ever had (never under MOUND_MIN_LVL)
+const MOUND_STEP = 100, MOUND_MIN_LVL = 5;
+const bestSeen = (type) => Math.max(0, ...Object.keys(ch.stableSeen || {}).filter((k) => k.startsWith(type + ":")).map((k) => +k.split(":")[1]));
+const moundLevel = (type) => Math.min(STABLE_LEVELS, Math.max(MOUND_MIN_LVL, bestSeen(type) + 2));
 function transformMound() {
   const M = ch.mound || [], k = Math.floor(M.length / MOUND_STEP);
   const relic = ch.inv.find((x) => x.kind === "relic") || (ch.stash || []).find((x) => x.kind === "relic");
@@ -1874,15 +1924,13 @@ function transformMound() {
   from.splice(from.indexOf(relic), 1);
   M.splice(M.length - k * MOUND_STEP);
   for (let i = 0; i < k; i++) {
-    const kinds = ["item", ...["pet", "mount"].filter((t) => ofLevel(t, 1).some((id) => !(ch[COMPANION[t].own] || []).includes(id)))];
-    const kind = kinds[Math.floor(Math.random() * kinds.length)];
+    const kind = E.pick(["item", "pet", "mount"]);
     if (kind === "item") {
       const it = E.makeTopItem("mitico", ch.level + 2);
       const where = stow(it) || (ch.inv.push(it), "a tu bolsa");
       celebrate({ mound: true, it, where, i, n: k });
     } else {
-      const C = COMPANION[kind], own = (ch[C.own] ||= []), fresh = ofLevel(kind, 1).filter((id) => !own.includes(id));
-      const id = fresh[Math.floor(Math.random() * fresh.length)];
+      const id = E.pick(ofLevel(kind, moundLevel(kind)));
       addAnimal(kind, id);
       celebrate({ mound: true, companion: kind, id, i, n: k });
     }
@@ -1989,7 +2037,7 @@ function renderTown() {
   } else if (S.townTab === "establo") {
     body = stablePanel();
   } else if (S.townTab === "stash") {
-    body = `<p class="dim">Lo que guardes aquí no ocupa el inventario. ${touch() ? "Toca un objeto del inventario para guardarlo, y uno del alijo para sacarlo." : "Clic en un objeto del inventario para guardarlo, y en uno del alijo para sacarlo. Clic derecho para más opciones."}</p>${invInline()}<h3 class="rwtitle">El alijo <span class="dim">${ch.stash.length}/${STASH_SIZE}</span></h3><div class="grid stash" style="--scols:${(stashColsShown = stashCols())}">${grid(ch.stash, stashShown(stashColsShown))}</div><div class="row"><button id="sortStash" ${ch.stash.length > 1 ? "" : "disabled"} title="Equipo (de mejor a peor, cada conjunto junto), gemas, pociones">Ordenar el alijo</button><button id="stashList" title="El alijo en una tabla, sin pasar el ratón por encima">Ver como lista</button></div>${unidCount() ? `<button id="idAll" class="idall">Identificar uno tras otro <span class="dim">(${unidCount()} sin identificar, en la bolsa y el alijo)</span></button>` : ""}`;
+    body = `<p class="dim">Lo que guardes aquí no ocupa el inventario. ${touch() ? "Toca un objeto del inventario para guardarlo, y uno del alijo para sacarlo." : "Clic en un objeto del inventario para guardarlo, y en uno del alijo para sacarlo. Clic derecho para más opciones."}</p>${invInline()}<h3 class="rwtitle">El alijo <span class="dim">${ch.stash.length}/${STASH_SIZE}</span></h3><div class="grid stash" style="--scols:${(stashColsShown = stashCols())}">${grid(ch.stash, stashShown(stashColsShown))}</div><div class="row"><button id="sortStash" ${ch.stash.length > 1 ? "" : "disabled"} title="Equipo (de mejor a peor, cada conjunto junto), gemas, pociones">Ordenar el alijo</button><button id="stashList" title="El alijo en una tabla, sin pasar el ratón por encima">Lista</button></div>${unidCount() ? `<button id="idAll" class="idall">Identificar uno tras otro <span class="dim">(${unidCount()} sin identificar, en la bolsa y el alijo)</span></button>` : ""}`;
   } else {
     body = `<p class="dim">Pon objetos del inventario en el alambique y transmuta. ${touch() ? "Toca" : "Clic en"} un objeto del inventario para meterlo, y en el alambique para sacarlo.${touch() ? "" : " Clic derecho para más opciones."}</p>
       <div class="alembic">${[...Array(ALEM_SIZE).keys()].map((i) => { const it = S.alembic[i]; return it ? `<button class="cell item r-${it.rarity}" data-alem="${i}" title="${esc(E.itemName(it))}">${itemIco(it)}</button>` : `<span class="cell"></span>`; }).join("")}</div>
@@ -2120,6 +2168,59 @@ function descentList(z, zp) {
   if (deep >= n) rows.push(row(deep === cur ? cur : deep, descentName(z, deep === cur ? cur : deep), "el episodio vuelve a empezar"));
   return `<p class="dim small">${n} descensos hasta el final del episodio; cada uno es el tramo siguiente. Más hondo, el episodio vuelve a empezar, más duro.</p><ol class="descents">${rows.join("")}</ol>`;
 }
+// ---------- Continuar: back to where you left off ----------
+// Per episode, the last zone you fought in (ch.lastPlace[ep]: zone, descent, a course's mode) and what you were
+// last answering there, gaps or dictation (updated with every answer, so swapping weapons mid-fight counts).
+// The top of the map offers to go on with exactly that, while it isn't mastered and is still open.
+function notePlace(id) {
+  const zp = ch.zones[id] || {}, z = id === REMOLINO ? null : E.zoneById(id);
+  (ch.lastPlace ||= {})[S.ep] = { zone: id, mode: z?.modes ? modeOf(id) : null, depth: z?.endless ? zp.depth || 0 : null, kind: scoreKind(), t: Date.now() };
+}
+function notePlaceKind() {
+  const P = ch.lastPlace?.[S.ep];
+  if (P && P.zone === S.zone?.id && (S.F.mode === "cloze" || S.F.mode === "dictation") && !S.F.lesson) P.kind = S.F.mode === "cloze" ? "cloze" : "dict";
+}
+// the kind your other weapon set attacks with
+function otherSetKind() {
+  const was = ch.swap;
+  ch.swap = was === 1 ? 2 : 1;
+  const k = stats().kind;
+  ch.swap = was;
+  return k === "ranged" ? "cloze" : "dict";
+}
+function lastPlace() {
+  const P = ch?.lastPlace?.[S.ep];
+  if (!P || !S.T) return null;
+  const rem = P.zone === REMOLINO, i = ZONES.findIndex((z) => z.id === P.zone);
+  if (rem ? !episodeDone() : i < 0 || !(i === 0 || ch.zones[ZONES[i - 1].id]?.cleared)) return null;
+  const z = rem ? remolinoZone() : ZONES[i], zp = ch.zones[P.zone];
+  if (!zp) return null;
+  if (z.modes) return P.mode && !zp.done?.[P.mode] ? { P, z, zp } : null;
+  const depth = z.endless ? P.depth ?? zp.depth ?? 0 : 0, zl = zoneLines(z, depth), have = mastered(zl, P.kind);
+  return zl.length && have < zl.length ? { P, z, zp, depth, have, need: zl.length } : null;
+}
+function continueHtml() {
+  const L = lastPlace();
+  if (!L) return "";
+  const { P, z, zp, depth, have, need } = L;
+  const what = P.mode ? LEVEL_NAME[P.mode] : P.kind === "cloze" ? "Rellenar huecos" : "Dictado";
+  const where = z.endless ? descentName(z, depth) : zp.pack < z.packs ? `grupo ${zp.pack + 1} de ${z.packs}` : zp.cleared ? "liberada" : `te espera ${BOSSNAME(z)}`;
+  const prog = need ? `${have} de ${need} frases dominadas` : "";
+  let note = "", ok = true;
+  if (!P.mode && P.kind !== scoreKind()) {
+    if (otherSetKind() === P.kind) { const set = ch.swap === 1 ? "II" : "I"; note = P.kind === "cloze" ? `Cambia a tus armas ${set}, que rellenan huecos.` : `Cambia a tus armas ${set}, que dictan.`; }
+    else { ok = false; note = P.kind === "cloze" ? "Para seguir rellenando huecos necesitas un arma a distancia." : "Para seguir dictando necesitas un arma cuerpo a cuerpo."; }
+  }
+  return `<div class="continue"><button id="continueBtn" class="primary" ${ok ? "" : "disabled"}>Continuar</button>
+    <div><b>${esc(z.name)}</b> · ${what}<span class="dim"> · ${[where, prog].filter(Boolean).join(" · ")}</span>${note ? `<p class="${ok ? "dim" : "warn"}">${note}</p>` : ""}</div></div>`;
+}
+function continuePlace() {
+  const L = lastPlace();
+  if (!L) return renderMap();
+  const { P, z } = L;
+  if (!P.mode && P.kind !== scoreKind()) { if (otherSetKind() !== P.kind) return; swapWeapons(); }
+  enterZone(P.zone, P.mode || undefined, z.endless ? L.depth : undefined);
+}
 function renderMap() {
   useEpisodeZones(); migrateModes(); identifyOld(); dropRunes(); necklacesToShirts(); attuneTunjo();
   seedRating(); loadWordfreq();
@@ -2129,6 +2230,7 @@ function renderMap() {
   screen.innerHTML = `
     <section class="map">
       <div class="maphead"><div><h2>El camino</h2><p class="dim">${S.T.zones ? "Cada zona es un grupo de verbos. Elige cómo estudiarlo: el verbo, palabra por palabra, escribir el verbo o la frase entera. Cada forma tiene sus combates y su jefe, y puedes cambiar cuando quieras." : "Cada zona es siempre el mismo tramo del episodio: repítela hasta dominar todas sus frases."}${epShift() ? ` Cada episodio lleva su propio avance: este lo empezaste en el nivel ${epShift() + 1}, y sus zonas empiezan ahí.` : ""}</p></div><button id="toTown">Volver a la aldea</button></div>
+      ${continueHtml()}
       <div class="diffpick" role="radiogroup" aria-label="Dificultad">
         ${Object.entries(E.DIFFICULTY).map(([id, d]) => `<button role="radio" aria-checked="${(ch.difficulty || "medio") === id}" data-diff="${id}"><b>${d.name}</b><span>${esc(d.desc)}</span></button>`).join("")}
       </div>
@@ -2168,6 +2270,7 @@ function renderMap() {
     d.querySelector("#reYes").onclick = () => { restartEpisode(); closeDialog(); renderMap(); toast("El episodio empieza de nuevo a tu nivel"); };
   };
   screen.querySelectorAll("[data-zone]").forEach((b) => (b.onclick = () => enterZone(b.dataset.zone, b.dataset.mode, b.dataset.depth)));
+  $("#continueBtn")?.addEventListener("click", continuePlace);
   screen.querySelectorAll("[data-diff]").forEach((b) => (b.onclick = () => { ch.difficulty = b.dataset.diff; save(); renderMap(); }));
   if (!CFG.online) { renderRepasoEntry(); renderEncrucijadaEntry(); }
   renderOidoEntry();
@@ -2575,6 +2678,7 @@ function enterZone(id, mode, depth) {
   }
   migrateModes();
   if (mode) setMode(id, mode);
+  notePlace(id);
   if (id === REMOLINO) {
     if (!episodeDone()) return toast("El Remolino se abre cuando domines todo el episodio");
     const zp = ch.zones[REMOLINO];
@@ -2876,12 +2980,15 @@ function renderGroupMastery() {
   // an exercise counts as done if you got it 100%, or its whole line is mastered some other way
   // (whole, or in other-sized chunks from another difficulty)
   const done = (e) => exMastered(e) || lineMastered(e.si);
-  const n = F.queue.length, m = F.queue.filter(done).length;
-  const lines = new Set(F.queue.map((e) => e.si)).size;
+  // the group's own exercises (the ones borrowed from the rest of the zone aren't counted here)
+  const Q = F.queue.filter((e) => !e.borrowed);
+  const n = Q.length, m = Q.filter(done).length;
+  const lines = new Set(Q.map((e) => e.si)).size;
   const M = mastery();
-  const twice = F.queue.some((e) => e.v);
+  const twice = Q.some((e) => e.v);
   el.innerHTML = `${lines} ${lines === 1 ? "frase" : "frases"}${twice ? `, dos veces con otros huecos: ${n} ejercicios` : n > lines ? ` en ${n} trozos` : ""} · dominad${n > lines ? "os" : "as"}${S.T.zones ? "" : scoreKind() === "cloze" ? " con huecos" : " al dictado"} ${m}/${n} ` +
-    F.queue.map((e) => `<i class="pip ${done(e) ? "on" : M[exKey(e)] != null ? "seen" : ""} ${e === F.ex ? "cur" : ""}" data-pip="${done(e) ? "Dominada" : M[exKey(e)] != null ? `Tu mejor: ${Math.round(M[exKey(e)] * 100)}%` : "Aún no la has oído"}${e.v ? " (segunda vez, otros huecos)" : ""}${e.back ? " · traída por el jefe" : ""}"></i>`).join("");
+    Q.map((e) => `<i class="pip ${done(e) ? "on" : M[exKey(e)] != null ? "seen" : ""} ${e === F.ex ? "cur" : ""}" data-pip="${done(e) ? "Dominada" : M[exKey(e)] != null ? `Tu mejor: ${Math.round(M[exKey(e)] * 100)}%` : "Aún no la has oído"}${e.v ? " (segunda vez, otros huecos)" : ""}${e.back ? " · traída por el jefe" : ""}"></i>`).join("") +
+    (F.ex?.borrowed ? ` <span class="borrowed" title="Este grupo ya no tiene frases que te falten ahora; esta es de otro grupo de la zona, de las que aún no dominas.">frase de otro grupo</span>` : "");
 }
 function renderMe() {
   const el = $("#me");
@@ -3193,7 +3300,7 @@ function streakDice(F, kind = "racha") {
   const K = DICE_KIND[kind];
   const r = E.streakRoll(K.n(F), F.enc?.lvl || ch.level, stats(), E.diffOf(ch), isEasy());
   if (!r) return null;
-  r.kind2 = kind;
+  r.kind2 = kind; r.F = F;
   ch.stats.diceRolls = (ch.stats.diceRolls || 0) + 1;
   lineLog({ ev: "dice", kind, streak: K.n(F), roll: r.roll, need: r.need, win: !!r.win, prize: r.win ? (r.gold ? { gold: r.gold } : { rarity: r.item?.rarity, name: r.item ? E.itemName(r.item) : null }) : null });
   if (!r.win) return addLog(`${dieIco(kind)} ${K.name}: sale <b>${r.roll}</b>; ganabas con ${r.need === 1 ? "un 1" : `1 a ${r.need}`} (${r.need}% de probabilidad). Sin premio.`, "dice"), r;
@@ -3237,13 +3344,23 @@ function coinRain(layer, color, n, delay = 0.8) {
 // A group (or a boss) beaten: a celebration over the whole screen, like the dice's, with what dropped.
 // It lets clicks and keys through, so the loot buttons underneath work at once; it fades by itself,
 // and goes as soon as you move on.
-function endCelebration() { clearTimeout(celebrateWin.wait); document.querySelector(".wincel")?.remove(); }
-function celebrateWin(opts) {
-  endCelebration();
+function endCelebration() { clearTimeout(celebrateWin.wait); document.querySelector(".wincel")?.remove(); animalCheer(); }
+// an animal won in a fight: its own cheer, once the victory card is gone (so the two never overlap)
+function animalCheer() {
+  const a = celebrateWin.animal || celebrateWin.waitAnimal;
+  if (!a) return;
+  celebrateWin.animal = celebrateWin.waitAnimal = null; clearTimeout(celebrateWin.animalT);
+  celebrate({ drop: true, companion: a.type, id: a.id });
+}
+function celebrateWin(opts, retry) {
+  if (!retry) endCelebration();
   // one show at a time: wait for the dice (or a boss's finisher) still playing; moving on cancels it
   const busy = document.querySelector(".diceshow:not(.wincel), .bossleap") || (pendingDice.size && document.body);
-  if (busy) { busy.classList.add("hurry"); return void (celebrateWin.wait = setTimeout(() => celebrateWin(opts), 250)); }
-  const { boss, title, sub, gold, items } = opts;
+  if (busy) { busy.classList.add("hurry"); celebrateWin.waitAnimal = opts.animal; return void (celebrateWin.wait = setTimeout(() => celebrateWin(opts, true), 250)); }
+  celebrateWin.waitAnimal = null;
+  const { boss, title, sub, gold, items, animal } = opts;
+  if (animal) celebrateWin.animal = animal;
+  const ax = animal && COMPANION[animal.type].list[animal.id];
   const top = items.filter((it) => BEAM_RANK[it.rarity]);
   const best = top.length ? E.itemColor(top.sort((a, b) => BEAM_RANK[b.rarity] - BEAM_RANK[a.rarity])[0]) : "#f0d25c";
   const shown = items.slice(0, 8);
@@ -3251,6 +3368,7 @@ function celebrateWin(opts) {
     <div class="dicebox win wincard"><i class="dice-bulbs"></i>
       <div class="dice-banner">${boss ? "¡Victoria!" : "¡Grupo derrotado!"}</div>
       <div class="win-title">${esc(title)}</div>${sub ? `<div class="win-sub">${sub}</div>` : ""}
+      ${ax ? `<div class="win-animal"><img class="${animal.type}" src="${compImg(animal.type, animal.id)}" alt=""><span><b>${animal.type === "pet" ? "¡Una mascota nueva!" : "¡Una montura nueva!"}</b>${esc(ax.name)} · nivel ${ax.lvl}</span></div>` : ""}
       ${gold ? `<div class="win-gold">${icon("coins-pile", "#f0d25c")} +<b data-to="${gold}">0</b> de oro</div>` : ""}
       ${shown.length ? `<div class="win-items">${shown.map((it, i) => `<div class="win-item${BEAM_RANK[it.rarity] ? " top" : ""}" style="--c:${E.itemColor(it)};animation-delay:${0.5 + i * 0.18}s">${itemIco(it)}<span>${esc(it.unid ? `${RARITY[it.rarity]?.name || ""} sin identificar` : E.itemName(it))}</span></div>`).join("")}${items.length > shown.length ? `<div class="win-more">y ${items.length - shown.length} más</div>` : ""}</div>`
         : gold ? "" : `<div class="win-sub">Nada en el suelo esta vez.</div>`}
@@ -3266,18 +3384,22 @@ function celebrateWin(opts) {
     const step = () => { const k = ms ? Math.min(1, (performance.now() - t0) / ms) : 1; g.textContent = Math.round(to * (1 - Math.pow(1 - k, 3))); if (k < 1 && g.isConnected) requestAnimationFrame(step); };
     setTimeout(step, 350);
   }
-  const stay = (boss ? 4800 : 2600) + Math.min(8, items.length) * 180;
+  if (animal) { sfx.fanfare(); }
+  const stay = (boss ? 4800 : 2600) + Math.min(8, items.length) * 180 + (animal ? 900 : 0);
   setTimeout(() => layer.classList.add("out"), stay);
   setTimeout(() => layer.remove(), stay + 500);
+  if (animal) celebrateWin.animalT = setTimeout(animalCheer, stay + 500);
 }
 const dieIco = (kind = "racha") => `<i class="die-ico${kind === "oido" ? " ear" : ""}" aria-hidden="true"></i>`;
 // Two percentile dice tumble and land; on a win, the gold prize die (a d20) rolls too, and the prize shows.
 const pendingDice = new Set(); // rolls waiting for another show to end (they go before a victory celebration)
-function showDice(r) {
+function showDice(r, fast = false) {
   const stage = $(".stage");
-  if (!stage) return;
+  if (!stage) return void diceGate.delete(r);
   // one show at a time: the dice wait for a boss's finisher or a victory celebration to end
-  if (document.querySelector(".bossleap, .wincel")) { pendingDice.add(r); return void setTimeout(() => showDice(r), 250); }
+  // (skipped with Enter, they don't wait)
+  if (!fast && !r.fast && document.querySelector(".bossleap, .wincel")) { pendingDice.add(r); return void (r.showT = setTimeout(() => showDice(r, fast || r.fast), 250)); }
+  r.phase = "rolling";
   pendingDice.delete(r);
   // the dice take over the screen (a layer over everything that lets clicks and typing through);
   // both streaks can roll on the same line: their boxes sit side by side, the ear's dice in blue
@@ -3295,7 +3417,8 @@ function showDice(r) {
       <div class="dice-need">gana con ${r.need === 1 ? "un 1" : `1 a ${r.need}`}</div>
       <div class="dice-res"></div></div>`);
   kind === "oido" ? stack.append(box) : stack.prepend(box);
-  box._r = r;
+  box._r = r; r.box = box;
+  box._fast = () => { fast = true; }; // Enter while rolling: everything lands at once
   const rain = (color, n) => coinRain(show, color, n);
   // a burst of coins and sparkles out of the box
   const burst = (color, n) => {
@@ -3309,29 +3432,30 @@ function showDice(r) {
     }
   };
   const tumble = (el, faces, ms) => new Promise((ok) => {
-    if (FX.reduced()) return ok();
+    if (FX.reduced() || fast) { el.classList.add("landed"); return ok(); }
     const final = el.textContent, t0 = performance.now();
     el.classList.add("rolling");
     const tick = () => {
-      if (performance.now() - t0 >= ms) { el.textContent = final; el.classList.remove("rolling"); el.classList.add("landed"); return ok(); }
+      if (fast || performance.now() - t0 >= ms) { el.textContent = final; el.classList.remove("rolling"); el.classList.add("landed"); return ok(); }
       el.textContent = faces[Math.floor(Math.random() * faces.length)];
       setTimeout(tick, 55);
     };
     tick();
   });
   const res = box.querySelector(".dice-res");
-  sfx.dice();
-  setTimeout(() => sfx.dice(), 380);
+  if (!fast) { sfx.dice(); setTimeout(() => !fast && sfx.dice(), 380); }
   const [a, b] = box.querySelectorAll(".d10");
   Promise.all([tumble(a, ["00", "10", "20", "30", "40", "50", "60", "70", "80", "90"], 850), tumble(b, "0123456789".split(""), 1050)]).then(async () => {
     if (!box.isConnected) return;
     sfx.diceLand();
     if (!r.win) {
+      // a miss lets you go on as soon as it lands
       res.innerHTML = `Sacas <b>${r.roll}</b>`;
       box.classList.add("lost");
       sfx.diceLose();
-      setTimeout(() => { box.classList.add("out"); if (stack.children.length === 1) show.classList.add("out"); }, 700);
-      setTimeout(() => done(box), 1050);
+      diceGate.delete(r);
+      setTimeout(() => { box.classList.add("out"); if (stack.children.length === 1) show.classList.add("out"); }, fast ? 450 : 700);
+      setTimeout(() => done(box), fast ? 800 : 1050);
       return;
     }
     res.innerHTML = `<b>¡${r.roll}!</b> Premio…`;
@@ -3348,10 +3472,11 @@ function showDice(r) {
     const row = box.querySelector(".dice-row.prize");
     row.append(d20);
     if (r.bonus) row.append(h(`<span class="dice-bonus">+${r.bonus} <small>${kind === "oido" ? "oído" : "racha"}</small></span>`));
-    sfx.dice();
+    if (!fast) sfx.dice();
     await tumble(d20, Array.from({ length: 20 }, (_, i) => String(i + 1)), 900);
     if (!box.isConnected) return;
     r.grant?.(); // now it's yours to see: purse, bag, log
+    r.phase = "won"; r.revealAt = Date.now();
     const top = r.kind === "mitico" || r.kind === "legendario" || r.kind === "ancestral";
     const color = r.gold ? "#f0d25c" : E.itemColor(r.item);
     res.innerHTML = `<b class="dice-total">${r.total}</b> <span style="color:${color}">${r.gold ? `${r.gold} de oro` : esc(r.label.replace(/^un[a]? /, "").replace(/^./, (c) => c.toUpperCase()))}</span>`;
@@ -3367,36 +3492,52 @@ function showDice(r) {
     burst(color, top ? 60 : 30);
     rain(color, top ? 90 : 45);
     if (top) setTimeout(() => box.isConnected && burst("#f0d25c", 40), 500);
-    if (r.gold) sfx.coin(); else sfx.drop(r.item.rarity);
-    sfx.jackpot(top);
+    sfx.prize(r.gold ? "gold" : r.item.rarity); // its own sound per rarity, louder the rarer
     const me = $("#me");
     if (me && (top || r.kind === "item")) FX.beam(stage, FX.pointOn(me, stage, 0.5, 0.9), color, top ? 2600 : 1600);
     if (top) FX.shake(stage);
-    // the prize stays a while; less if a victory is waiting to be celebrated (it marks the show "hurry")
-    // (an item stays longer, so its name can be read)
-    const t0 = Date.now(), hold = top ? 4800 : r.item ? 4200 : 3000, quick = r.item ? 2800 : 1500;
-    const wait = () => {
-      if (!box.isConnected) return;
-      const t = Date.now() - t0;
-      if (t < hold && !(show.classList.contains("hurry") && t > quick)) return void setTimeout(wait, 100);
-      box.classList.add("out"); if (stack.children.length === 1) show.classList.add("out");
-      setTimeout(() => done(box), 500);
-    };
-    setTimeout(wait, 100);
+    // the prize stays until you go on: Enter, or a tap on it (or on the next-line button)
+    if (!box.querySelector(".dice-go")) box.append(h(`<div class="dice-go">${touch() ? "Toca para seguir" : "<kbd>Enter</kbd> para seguir"}</div>`));
   });
 }
-// A win on screen: Enter (or Escape) closes it, and doesn't reach the line underneath. The prize is
-// already yours. A miss, or dice still rolling, let keys through as before.
+// The dice block the way on: from the answer until they land (a miss), or until a win has been seen and
+// let go. diceGate: the rolls still in the way (phase "due" before they show, "rolling", "won").
+// diceEnter() is what Enter (or the next-line button, or a tap on a win) does while they're there:
+// dice due or rolling land at once and show their numbers; a win shown closes (not in its first moment,
+// so the same press can't both reveal and close it). Returns true if the dice took the press.
+const diceGate = new Set();
+function diceEnter() {
+  // stale rolls never hold the way: another fight's, or a box no longer on screen
+  for (const r of [...diceGate]) if (r.F !== S.F || (r.phase !== "due" && !r.box?.isConnected)) { diceGate.delete(r); r.grant?.(); }
+  if (!diceGate.size) return false;
+  const moving = [...diceGate].filter((r) => r.phase !== "won");
+  if (moving.length) {
+    for (const r of moving) {
+      r.fast = true;
+      if (r.phase === "due") { clearTimeout(r.showT); showDice(r, true); } else r.box?._fast();
+    }
+    return true;
+  }
+  if ([...diceGate].some((r) => Date.now() - r.revealAt < 350)) return true;
+  const show = document.querySelector(".diceshow.won:not(.wincel):not(.closing)");
+  for (const r of diceGate) r.grant?.();
+  diceGate.clear();
+  if (show) { show.classList.add("closing", "out"); hush(); setTimeout(() => show.remove(), 350); }
+  return true;
+}
 document.addEventListener("keydown", (e) => {
   if (e.key !== "Enter" && e.key !== "Escape") return;
-  const show = document.querySelector(".diceshow.won:not(.wincel):not(.closing)");
-  if (!show) return;
+  if (document.querySelector(".dialog")) return;
+  if (!diceGate.size && !document.querySelector(".diceshow.won:not(.wincel):not(.closing)")) return;
   e.preventDefault(); e.stopImmediatePropagation();
-  show.querySelectorAll(".dicebox").forEach((b) => b._r?.grant?.()); // closed early: the prize is given now
-  show.classList.add("closing", "out");
-  hush();
-  setTimeout(() => show.remove(), 350);
+  if (e.repeat) return;
+  if (!diceEnter()) { // a win left over without a roll behind it: just close it
+    const show = document.querySelector(".diceshow.won:not(.wincel):not(.closing)");
+    show?.classList.add("closing", "out"); setTimeout(() => show?.remove(), 350);
+  }
 }, true);
+// a tap (or click) on a win on screen is the same as Enter
+document.addEventListener("click", (e) => { if (e.target.closest(".diceshow.won:not(.wincel)")) diceEnter(); });
 function renderCombo() {
   const c = S.F.combo, L = ch.streakLost;
   // a broken streak on its way back: a glowing badge, a dot per perfect line (the newest pops, the next blinks)
@@ -3932,7 +4073,7 @@ function resolveAttack(r, acc, perfectFirst) {
   const wrote = r.strictAcc ?? acc;
   if (wrote >= 1) ch.stats.perfect++;
   if (F.review) F.masteredNow = 0;
-  else { masteryUpdate(wrote, words, D); trackWords(r); if (F.masteredNow) zoneRewards(S.zone); }
+  else { notePlaceKind(); masteryUpdate(wrote, words, D); trackWords(r); if (F.masteredNow) zoneRewards(S.zone); }
   const caught = []; // (runes caught by ear used to rise over you here)
   if (acc >= 1 && ch.streakLost) sfx.regain(F.combo + 1); else if (acc >= 1) sfx.correct(F.combo, perfectFirst); else if (acc >= 0.8) sfx.partial();
   const said = new Set((r.words || []).map((x) => norm(x.w))), right = new Set((r.words || []).filter((x) => x.ok).map((x) => norm(x.w)));
@@ -3946,7 +4087,7 @@ function resolveAttack(r, acc, perfectFirst) {
   // a course fight ends when she knows every one of its lines, no sooner and no later
   const course = !F.review && S.zone?.fights;
   if (!F.review && acc >= 1) (F.known ||= []).includes(exKey(F.ex)) || F.known.push(exKey(F.ex));
-  if (!F.review) { if (acc < 1) missAt()[exKey(F.ex)] = Date.now(); else delete missAt()[exKey(F.ex)]; }
+  if (!F.review) { const k = exKey(F.ex); if (acc < 1) { missAt()[k] = Date.now(); missN()[k] = ch.stats.lines; } else { delete missAt()[k]; delete missN()[k]; } }
   if (!F.review && !course && F.enc.boss && acc < 1 && !(F.thrown ||= []).includes(exKey(F.ex))) { F.thrown.push(exKey(F.ex)); (F.comeback ||= []).push({ e: F.ex, at: (F.turn || 0) + 4 }); }
   const left = course ? F.queue.filter((e) => !F.known?.includes(exKey(e))).length : 0;
 
@@ -4169,8 +4310,11 @@ function resolveAttack(r, acc, perfectFirst) {
     return round.then(() => { if (S.F === F) die(r, acc); });
   }
   F.goodLoot = 1; F.freshLoot = 1;
-  if (dice) setTimeout(() => { if (S.F === F) showDice(dice); }, FX.reduced() ? 0 : 700);
-  if (earDice) setTimeout(() => { if (S.F === F) showDice(earDice); }, FX.reduced() ? 0 : dice ? 1000 : 700);
+  for (const [d, ms] of [[dice, 700], [earDice, dice ? 1000 : 700]]) {
+    if (!d) continue;
+    d.phase = "due"; diceGate.add(d);
+    d.showT = setTimeout(() => { if (S.F === F) showDice(d); else diceGate.delete(d); }, FX.reduced() ? 0 : ms);
+  }
   if (F.boss?.dealPending) round.then(() => setTimeout(() => offerDeal(F), 300));
   showResult(r, acc, hit);
 }
@@ -4409,6 +4553,7 @@ function showCheer() {
   if (!c) return;
   if (c.mound) return showMoundCheer(c);
   if (c.stable) return showStableCheer(c);
+  if (c.drop) return showDropCheer(c);
   if (c.companion && c.id) return showCompanionCheer(c);
   const color = E.itemColor(c.it), R = RARITY[c.it.rarity].name;
   const sparks = Array.from({ length: 28 }, (_, i) => `<i style="--a:${(i * 360) / 28 + (i % 3) * 7}deg;--d:${0.9 + (i % 5) * 0.25}s;--r:${110 + (i % 4) * 45}px"></i>`).join("");
@@ -4466,6 +4611,25 @@ function showCompanionCheer(c) {
       <button class="primary" id="cheerOk">${cheers.length > 1 ? "Siguiente premio" : "¡Seguir!"}</button>
     </div>`, { cls: "cheerbox", onClose: () => { cheers.shift(); if (cheers.length) setTimeout(showCheer, 250); } });
   d.querySelector("#cheerOk").onclick = () => closeDialog();
+  setTimeout(() => d.querySelector("#cheerOk")?.focus(), 50);
+  sfx.fanfare();
+}
+function showDropCheer(c) {
+  const C = COMPANION[c.companion], x = C.list[c.id], pet = c.companion === "pet";
+  const sparks = Array.from({ length: 28 }, (_, i) => `<i style="--a:${(i * 360) / 28 + (i % 3) * 7}deg;--d:${0.9 + (i % 5) * 0.25}s;--r:${110 + (i % 4) * 45}px"></i>`).join("");
+  const withYou = ch[C.on] === c.id;
+  const d = dialog(`<div class="cheer" style="--c:#f2d27a">
+      <div class="sparks" aria-hidden="true">${sparks}</div>
+      <p class="cheer-kicker">Al ganar el combate</p>
+      <h3>${pet ? "¡Una mascota nueva!" : "¡Una montura nueva!"}</h3>
+      <p class="cheer-what">${pet ? `Se une a tu establo una mascota de nivel ${x.lvl}.` : `Se une a tu establo una montura de nivel ${x.lvl}.`}</p>
+      <div class="cheer-comp"><img class="${c.companion}" src="${compImg(c.companion, c.id)}" alt=""><div><b>${esc(x.name)}</b><span class="dim">${esc(compKindLine(c.companion, c.id))} · ${esc(companionLine(c.companion, c.id))}</span>
+        <span class="dim small" id="cheerWith">${withYou ? "Va contigo." : "La tienes en el establo."}</span></div></div>
+      <div class="row" style="justify-content:center">${withYou ? "" : `<button id="cheerTake">Llevarlo contigo</button>`}<button class="primary" id="cheerOk">${cheers.length > 1 ? "Siguiente premio" : "¡Seguir!"}</button></div>
+    </div>`, { cls: "cheerbox", onClose: () => { cheers.shift(); if (cheers.length) setTimeout(showCheer, 250); } });
+  d.querySelector("#cheerOk").onclick = () => closeDialog();
+  const take = d.querySelector("#cheerTake");
+  if (take) take.onclick = () => { ch[C.on] = c.id; save(); renderPanels(); renderHud(); renderMe(); take.remove(); d.querySelector("#cheerWith").textContent = "Va contigo."; };
   setTimeout(() => d.querySelector("#cheerOk")?.focus(), 50);
   sfx.fanfare();
 }
@@ -4666,7 +4830,7 @@ function kill(m) {
   for (const it of items) markUnid(it); // unless you've identified one just like it before
   m.drops = items;
   logDrops(items, m);
-  if (items.some((it) => it.kind === "relic")) addLog(`<b style="color:${RARITY.relic.color}">¡Un Transformador del montón!</b> Cae muy rara vez: en la aldea, en el Montón, convierte cada ${MOUND_STEP} gemas perfectas en un mítico, una mascota o una montura.`, "good");
+  if (items.some((it) => it.kind === "relic")) addLog(`<b style="color:${RARITY.relic.color}">¡Un Transformador del montón!</b> Cae muy rara vez: en la aldea, en el Montón, convierte cada ${MOUND_STEP} gemas perfectas en un mítico, o en una mascota o una montura de nivel alto.`, "good");
   F.ground.items.push(...items);
   addLog(`Derrotas a <span class="n-${m.tier}">${esc(m.mask || m.name)}</span>.`, "kill");
   if (m.tier === "boss" && F.boss && m.kind in BOSSES) bossFalls(F, m);
@@ -4759,6 +4923,7 @@ function showResult(r, acc, hit) {
 function afterResult() {
   const F = S.F;
   if (!F || F.over) return;
+  if (diceEnter()) return; // the dice first
   if (F.review && afterAnswer(afterResult)) return;
   if (F.review && !cardsLeft()) return repasoDone();
   if (alive(F).length) return nextExercise();
@@ -4881,7 +5046,7 @@ function victory() {
     </div>`;
   renderGround();
   celebrateWin({ boss: wasBoss, title: wasBoss ? `${BOSSNAME(S.zone)} ha caído.` : S.zone.name,
-    sub: wasBoss && !S.zone.endless && nz ? `Se abre el camino a <b>${esc(nz.name)}</b>.` : "", gold: S.loot.gold, items: S.loot.items });
+    sub: wasBoss && !S.zone.endless && nz ? `Se abre el camino a <b>${esc(nz.name)}</b>.` : "", gold: S.loot.gold, items: S.loot.items, animal });
   const home = () => { endCelebration(); S.F = null; show("town"); };
   const next = wasBoss && !S.zone.endless ? home : startEncounter;
   $("#goMain").onclick = () => { endCelebration(); collectThen(next); };
@@ -4980,6 +5145,26 @@ Object.defineProperty(E.opts, "setLevel", { get: setLevel });
 const calmOn = () => localStorage.getItem("rpgCalm") === "1";
 const applyCalm = () => document.body.classList.toggle("calm", calmOn());
 applyCalm();
+// Looping animations (the scenes' weather, the village's fires, the target's ring, a boss's aura) move
+// LOOP_FPS times a second instead of at the screen's rate: any animation that runs makes the browser draw
+// the whole window again every frame, 120 times a second on a 120 Hz screen. They're paused, and moved on
+// by hand here. What only plays once (hits, numbers) and the dice and celebrations keep the full rate.
+// With the window in the background for 10 s they stop altogether.
+const LOOP_FPS = 24, LOOP_FULL = ".diceshow, .wincel, .bossleap, .bossintro, .cheer";
+let loopLast = performance.now(), awaySince = null;
+setInterval(() => {
+  const now = performance.now(), dt = now - loopLast;
+  loopLast = now;
+  if (document.hidden) return;
+  awaySince = document.hasFocus() ? null : awaySince ?? now;
+  const frozen = awaySince != null && now - awaySince > 10000;
+  for (const a of document.getAnimations()) {
+    if (a.effect?.getTiming().iterations !== Infinity) continue;
+    if (a.effect.target?.closest?.(LOOP_FULL)) { if (a.playState === "paused") a.play(); continue; }
+    if (a.playState !== "paused") a.pause();
+    if (!frozen) a.currentTime = (a.currentTime || 0) + dt;
+  }
+}, 1000 / LOOP_FPS);
 function openOptions() {
   const box = ([k, name, col]) => `<label class="pickopt"><input type="checkbox" data-pick="${k}" ${ch.pickup?.[k] === false ? "" : "checked"}><span style="color:${col}">${esc(name)}</span></label>`;
   const d = dialog(`<h3>Opciones</h3>
@@ -6044,4 +6229,4 @@ async function quickStart() {
 }
 
 // for debugging in the console
-window.leyendas = { S, get ch() { return ch; }, E, socket, toAlembic, tooltipHtml2: (it) => tooltipHtml(it), showDice, streakDice, tooltipHtml, zoneLines, exKey, chunks, renderMap, renderFight, perfectMap, checkCompanions, epPerfect, renderMe, renderTown, wanted, isUpgrade, victory, powerWith, stats, zoneBoss, restartEpisode, enterEncrucijada, identify, applyZonePicks, rating: { RT, seedRating, heardOf, rateShow, rateClip, get wordfreq() { return wordfreq; }, episodeDifficulty, startChallenge, endChallenge, challengeCands, renderOido } };
+window.leyendas = { S, get ch() { return ch; }, E, socket, diceGate, diceEnter, toAlembic, tooltipHtml2: (it) => tooltipHtml(it), showDice, streakDice, tooltipHtml, zoneLines, exKey, chunks, renderMap, renderFight, perfectMap, checkCompanions, epPerfect, renderMe, renderTown, wanted, isUpgrade, victory, powerWith, stats, zoneBoss, restartEpisode, enterEncrucijada, identify, applyZonePicks, rating: { RT, seedRating, heardOf, rateShow, rateClip, get wordfreq() { return wordfreq; }, episodeDifficulty, startChallenge, endChallenge, challengeCands, renderOido } };

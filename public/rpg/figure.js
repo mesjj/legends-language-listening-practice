@@ -109,12 +109,13 @@ const frame = ([f]) => {
   const c = A.frame, x = (f % A.cols) * c, y = Math.floor(f / A.cols) * c, o = (64 - c) / 2;
   return `<svg x="${o}" y="${o}" width="${c}" height="${c}" viewBox="${x} ${y} ${c} ${c}"><image href="${SRC.atlas}" width="${W}" height="${H}"/></svg>`;
 };
-const reduced = () => matchMedia("(prefers-reduced-motion: reduce)").matches;
 function defs() {
-  const glow = (id, color, anim, strong) => `<filter id="${id}" x="-30%" y="-30%" width="160%" height="160%">
-    <feDropShadow dx="0" dy="0" stdDeviation="${strong ? 1 : 0.7}" flood-color="${color}" flood-opacity=".95">
-      ${anim && !reduced() ? `<animate attributeName="stdDeviation" values="${strong ? "0.6;2;0.6" : "0.5;1.3;0.5"}" dur="${strong ? "1.8s" : "2.6s"}" repeatCount="indefinite"/>` : ""}
-    </feDropShadow></filter>`;
+  // The glows hold still. They used to breathe (an <animate> on the blur), which made the browser redraw
+  // every glowing icon's blur on every frame: with a bag and a stash of top-tier gear that kept the GPU
+  // process at well over a whole core (measured 2026-11-28: 129% against 8% with the glows still).
+  // `bright`: the top tiers glow a little wider.
+  const glow = (id, color, bright, strong) => `<filter id="${id}" x="-30%" y="-30%" width="160%" height="160%">
+    <feDropShadow dx="0" dy="0" stdDeviation="${strong ? 1.3 : bright ? 0.9 : 0.7}" flood-color="${color}" flood-opacity=".95"/></filter>`;
   // The glow filters live once, in a tiny svg on the page that is never hidden. (Every picture used to
   // carry its own copies under the same ids: the browser takes the first copy in the page, and when
   // that one sat in a closed panel, every glowing item drew as nothing, though its tooltip still worked.)

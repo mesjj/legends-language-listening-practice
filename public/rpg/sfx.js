@@ -1,6 +1,8 @@
 // Little synthesized sounds (WebAudio, no files): hits, the chime of a right answer that climbs
 // with your streak, loot by rarity. Muted with M; the choice is remembered.
 let ctx = null, master = null;
+// while a sound is being scheduled, its notes can go through its own bus (a louder gain and a limiter) instead of master
+let bus = null;
 let muted = localStorage.getItem("rpgMuted") === "1";
 // The Spanish audio always wins: no effect starts while it's playing (busy), a manual play cuts the
 // effects off (hush), and the next line waits for them to finish, plus a short gap (quiet).
@@ -50,7 +52,7 @@ function tone(type, f, at = 0, len = 0.15, vol = 0.5, { attack = 0.005 } = {}) {
   g.gain.setValueAtTime(0.0001, t);
   g.gain.exponentialRampToValueAtTime(vol, t + attack);
   g.gain.exponentialRampToValueAtTime(0.0001, t + len);
-  o.connect(g).connect(master);
+  o.connect(g).connect(bus || master);
   o.start(t);
   o.stop(t + len + 0.02);
   endsAt = Math.max(endsAt, t + len);
@@ -66,7 +68,7 @@ function noise(at = 0, len = 0.12, vol = 0.4, freq = 1200, q = 0.8) {
   s.buffer = buf;
   f.type = "bandpass"; f.frequency.value = freq; f.Q.value = q;
   g.gain.value = vol;
-  s.connect(f).connect(g).connect(master);
+  s.connect(f).connect(g).connect(bus || master);
   s.start(t);
   endsAt = Math.max(endsAt, t + len);
 }
@@ -90,7 +92,7 @@ function voice(type, f0, f1, at, len, vol, { vib = 0, vibHz = 5.5, band = 0, q =
   g.gain.exponentialRampToValueAtTime(0.0001, t + len);
   let node = o;
   if (band) { const f = c.createBiquadFilter(); f.type = "bandpass"; f.frequency.value = band; f.Q.value = q; o.connect(f); node = f; }
-  node.connect(g).connect(dest || master);
+  node.connect(g).connect(dest || bus || master);
   o.start(t); o.stop(t + len + 0.05);
   if (!dest) endsAt = Math.max(endsAt, t + len);
 }
@@ -104,7 +106,7 @@ function rumble(at, len, vol, f0 = 120, f1 = 40) {
   s.buffer = buf; f.type = "lowpass"; f.Q.value = 4;
   f.frequency.setValueAtTime(f0, t); f.frequency.exponentialRampToValueAtTime(f1, t + len);
   g.gain.setValueAtTime(0.0001, t); g.gain.exponentialRampToValueAtTime(vol, t + 0.08); g.gain.exponentialRampToValueAtTime(0.0001, t + len);
-  s.connect(f).connect(g).connect(master); s.start(t);
+  s.connect(f).connect(g).connect(bus || master); s.start(t);
   endsAt = Math.max(endsAt, t + len);
 }
 // the Silbón's scale: do re mi fa sol la si
@@ -275,10 +277,6 @@ export const sfx = {
   dice() { for (let i = 0; i < 7; i++) { const t = i * 0.07 + Math.random() * 0.04; noise(t, 0.025, 0.35 * (1 - i / 9), 2600 + Math.random() * 1800, 4); tone("square", 900 + Math.random() * 500, t, 0.02, 0.04); } },
   // the dice hitting the table
   diceLand() { noise(0, 0.06, 0.5, 900, 2); tone("sine", 180, 0, 0.12, 0.3); },
-  // the slot-machine payout: a fast run of bells, longer and higher for a jackpot
-  jackpot(big) {
-    // coins pouring into the tray
-    for (let i = 0; i < (big ? 34 : 16); i++) { const t = 0.1 + i * 0.045 + Math.random() * 0.03; tone("square", 2400 + Math.random() * 1600, t, 0.04, 0.05); tone("sine", 3200 + Math.random() * 1500, t + 0.01, 0.06, 0.04); } const n = big ? 16 : 8; for (let i = 0; i < n; i++) tone("square", 988 * Math.pow(2, ([0, 4, 7, 12][i % 4] + (big ? 12 * Math.floor(i / 8) : 0)) / 12), 0.15 + i * 0.075, 0.07, 0.09); },
   // a win: the casino alarm bell ringing, a fanfare up to a held major chord, and coins pouring out
   diceWin() {
     // the bell: a fast ring, 10 strokes
@@ -292,6 +290,38 @@ export const sfx = {
   },
   // a miss: a soft little bonk, nothing more
   diceLose() { tone("sine", [330, 220], 0, 0.16, 0.12); tone("triangle", [247, 165], 0.09, 0.2, 0.08); },
+  // a dice prize, by rarity: each tier its own sound, and louder the rarer it is (through a limiter, so
+  // the loudest don't clip). gold: coins; normal and magic: a little chime; rare: a bell run; set and
+  // unique: a longer run and a bell; ancestral, legendary, mythic: a fanfare that grows each tier, with
+  // brass, a low boom, and (mythic) a cymbal and a second run an octave up
+  prize(rarity) {
+    const tier = { gold: 0, low: 1, normal: 1, magic: 1, rare: 2, crafted: 2, set: 3, unique: 3, runeword: 3, tunjo: 3, ancestral: 4, legendario: 5, mitico: 6, relic: 6 }[rarity] ?? 1;
+    const c = ac();
+    if (!c) return;
+    const g = c.createGain(), lim = c.createDynamicsCompressor();
+    g.gain.value = [0.6, 0.55, 0.8, 1.05, 1.35, 1.65, 2][tier];
+    lim.threshold.value = -6; lim.knee.value = 4; lim.ratio.value = 12; lim.attack.value = 0.003; lim.release.value = 0.25;
+    g.connect(lim).connect(master);
+    bus = g;
+    try {
+      const coins = (n, at = 0.1) => { for (let i = 0; i < n; i++) { const t = at + i * 0.045 + Math.random() * 0.03; tone("square", 2400 + Math.random() * 1600, t, 0.04, 0.05); tone("sine", 3200 + Math.random() * 1500, t + 0.01, 0.06, 0.04); } };
+      const run = (steps, base, gap, len, vol, type = "triangle", at = 0) => steps.forEach((st, i) => tone(type, base * Math.pow(2, st / 12), at + i * gap, len, vol));
+      if (tier === 0) { this.coin(); coins(14); return; }
+      if (tier === 1) { run([0, 7], 660, 0.08, 0.2, 0.22); coins(6, 0.15); return; }
+      if (tier === 2) { run([0, 4, 7, 12], 523, 0.065, 0.35, 0.28); tone("sine", 2093, 0.28, 0.6, 0.12); coins(12, 0.2); return; }
+      if (tier === 3) { run([0, 4, 7, 12, 16], 392, 0.07, 0.5, 0.3); tone("sine", 1568, 0.36, 0.9, 0.16); tone("sine", 2349, 0.42, 0.7, 0.08); coins(18, 0.25); return; }
+      // 4–6: the fanfare
+      const k = tier - 3, base = 330 * Math.pow(2, (k * 2) / 12), steps = [0, 4, 7, 12, 16, 19, 24].slice(0, 4 + k);
+      const end = steps.length * 0.075;
+      run(steps, base, 0.075, 0.55, 0.3);
+      run(steps, base, 0.075, 0.18, 0.1, "square");
+      [0, 4, 7, 12].forEach((n) => { const f = base * 2 * Math.pow(2, n / 12); voice("sawtooth", f, f, end, 1 + k * 0.4, 0.05 + k * 0.012, { band: 1800 + k * 400, q: 1, vib: 4, vibHz: 6, attack: 0.02 }); tone("triangle", f, end, 1 + k * 0.4, 0.1, { attack: 0.02 }); });
+      tone("sine", 1760 * (1 + k * 0.12), end, 1.2 + k * 0.4, 0.18);
+      coins(16 + k * 10, 0.2);
+      if (k >= 2) rumble(end, 1.2, 0.5 + k * 0.15, 160, 40);
+      if (k >= 3) { noise(end, 0.9, 0.3, 6000, 0.6); run([12, 16, 19, 24, 28, 31, 36], base, 0.06, 0.4, 0.2, "triangle", end + 0.5); tone("sine", base * 8, end + 0.95, 1.6, 0.12); }
+    } finally { bus = null; }
+  },
   coin() { tone("square", 1318, 0, 0.06, 0.12); tone("square", 1760, 0.05, 0.12, 0.12); },
 };
 
