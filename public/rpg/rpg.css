@@ -1269,7 +1269,6 @@ button.danger:hover:not([disabled]) { background: #4a1d14; }
 .ground .drop .skiptag { font-size: 12px; font-style: normal; font-weight: 400; color: #b8b2a6; border: 1px solid #5a5248; border-radius: 4px; padding: 0 5px; margin-left: 4px; white-space: nowrap; }
 .ground .drop.unwanted:hover, .ground .drop.unwanted:focus-visible { opacity: 1; }
 .pickgroup.rules { flex-direction: column; }
-.spanopt input { width: 64px; height: 30px; padding: 0 6px; font: inherit; text-align: center; color: #f0e2c0; background: #1a140e; border: 1px solid var(--edge); border-radius: 6px; }
 .pickrule { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 14px; }
 .pickhint { margin: 2px 0 0; font-size: .9em; }
 
@@ -1560,6 +1559,7 @@ button.danger:hover:not([disabled]) { background: #4a1d14; }
 .dice-got { margin: 8px auto 0; max-width: min(92vw, 420px); font-size: clamp(15px, 3.6vw, 19px); color: var(--c); background: rgba(0, 0, 0, .55);
   border: 1px solid var(--c); animation: win-pop .45s cubic-bezier(.2, 1.8, .4, 1) both; }
 .dice-got small { display: block; font-size: .7em; color: #c8bea8; }
+.dice-got2 { margin-top: 6px; animation-delay: .35s; } .dice-got .dice-2nd { color: #8fd18a; letter-spacing: .03em; text-transform: uppercase; font-size: .58em; }
 .dice-banner { position: absolute; top: -34px; left: 50%; transform: translateX(-50%); white-space: nowrap;
   font: 900 clamp(34px, 9vw, 64px)/1 var(--serif); color: #ffe68a; letter-spacing: .03em;
   text-shadow: 0 3px 0 #7a3a00, 0 6px 0 #3a1800, 0 0 24px #ffb020; animation: banner .5s cubic-bezier(.2, 1.8, .4, 1), banner-glow .3s steps(2) infinite .5s; }
@@ -1997,3 +1997,6 @@ body.calm *, body.calm *::before, body.calm *::after { animation-iteration-count
 .playbars .base { stroke: var(--edge); }
 .playbars text { font: 10px var(--sans); fill: var(--dim); text-anchor: middle; font-variant-numeric: tabular-nums; }
 .playbars text.pv { fill: var(--text); font-weight: 600; } .playbars text.end { text-anchor: end; }
+
+/* rings and necklaces: their stats by item level (E.jewelImplicit) */
+.jewelimp { color: #e9c46a; }

@@ -125,6 +125,16 @@ function identifyOld() {
 // Runes were taken out of the game. In an older save, loose ones are sold at their price, socketed
 // ones come out (refunded the same, so the socket is free again), and a runeword keeps everything it
 // gave, the runes' own effects included, with its sockets closed. Then it's an ordinary item.
+// comboStart is held to 2 (E.COMBO_START_MAX, 2026-11-29): items made before then had up to 4 (13 from set
+// bonuses, which live in data.js and are already fixed). Lower the ones you own, so their tooltip says it too.
+function capComboStart() {
+  if (!ch) return;
+  let n = 0;
+  for (const it of [...Object.values(ch.equip || {}), ...ch.inv, ...(ch.stash || []), ...Object.values(ch.shirts || {})]) {
+    if (it?.props?.comboStart > E.COMBO_START_MAX) { it.props.comboStart = E.COMBO_START_MAX; n++; }
+  }
+  if (n) save();
+}
 function dropRunes() {
   if (!ch) return;
   const all = () => [...Object.values(ch.equip || {}), ...ch.inv, ...(ch.stash || [])].filter(Boolean);
@@ -872,6 +882,8 @@ function tooltipHtml(it, compare = true) {
   const sortP = (o) => Object.entries(o).sort((a, b) => (E.PROP_ORDER(a[0]) - E.PROP_ORDER(b[0])));
   const plist = (o) => sortP(o).map(([k, v]) => `<div>${esc(E.propText(k, v))}</div>`).join("");
   {
+    const jw = E.jewelImplicit(it);
+    if (jw && !it.unid) out += `<div class="tline jewelimp" title="Los anillos y collares no tienen base que crezca: esto crece con su nivel, encima de sus propiedades.">Por su nivel (${it.ilvl}): ${sortP(jw).map(([k, v]) => esc(E.propText(k, v))).join(", ")}</div>`;
     const props = sortP(it.props);
     if (props.length) out += `<div class="tprops">` + props.map(([k, v]) => `<div>${esc(E.propText(k, v))}</div>`).join("") + `</div>`;
   }
@@ -1281,7 +1293,8 @@ function listProps(it) {
   if (it.kind === "runa") return [["w", "Arma"], ["a", "Armadura"], ["o", "Escudo"]].map(([k, l]) => `<div><span class="dim">${l}:</span> ${esc(E.propText(...RUNA[it.runa][k]))}</div>`).join("");
   if (it.kind === "relic") return `En el Montón: cada ${MOUND_STEP} gemas perfectas, un mítico o una mascota o montura de nivel alto`;
   if (it.unid) return `<span class="unid">Sin identificar</span>`;
-  let out = Object.entries(it.props).sort((a, b) => E.PROP_ORDER(a[0]) - E.PROP_ORDER(b[0])).map(([k, v]) => `<div>${esc(E.propText(k, v))}</div>`).join("");
+  const jw = E.jewelImplicit(it);
+  let out = (jw ? Object.entries(jw).map(([k, v]) => `<div class="jewelimp">${esc(E.propText(k, v))}</div>`).join("") : "") + Object.entries(it.props).sort((a, b) => E.PROP_ORDER(a[0]) - E.PROP_ORDER(b[0])).map(([k, v]) => `<div>${esc(E.propText(k, v))}</div>`).join("");
   if (it.set) { const st = SETS.find((x) => x.id === it.set); out += `<div style="color:${RARITY[st.tier || "set"].color}">${esc(st.name)}</div>`; }
   return out || `<span class="dim">—</span>`;
 }
@@ -2045,7 +2058,7 @@ function townScene(tab) {
   return `<div class="townscene" style="background-image:url('${new URL(`rpg/scenes/v-${tab}.png`, location.href).href}')" aria-hidden="true">${fx}${tab === "camisetas" ? hungShirts() : ""}</div>`;
 }
 function renderTown() {
-  dropRunes(); necklacesToShirts(); attuneTunjo();
+  dropRunes(); capComboStart(); necklacesToShirts(); attuneTunjo();
   const st = stats();
   ch.life = st.maxLife; ch.mana = st.maxMana; // rest in town
   S.townTab = S.townTab === "collares" ? "camisetas" : S.townTab === "gamble" || S.townTab === "coleccion" ? "merchant" : S.townTab || "merchant"; // (Apuestas and Colección are gone)
@@ -2267,7 +2280,7 @@ function continuePlace() {
   enterZone(P.zone, P.mode || undefined, z.endless ? L.depth : undefined);
 }
 function renderMap() {
-  useEpisodeZones(); migrateModes(); identifyOld(); dropRunes(); necklacesToShirts(); attuneTunjo();
+  useEpisodeZones(); migrateModes(); identifyOld(); dropRunes(); capComboStart(); necklacesToShirts(); attuneTunjo();
   seedRating(); loadWordfreq();
   // prizes for zones finished before there were prizes (or when the bag was full)
   if (S.T) for (const z of ZONES) zoneRewards(z);
@@ -3424,14 +3437,15 @@ const DICE_KIND = { racha: { name: "Dados de la racha", n: (F) => F.combo }, oid
 const DICE_CLS = { oido: " ear", subj: " subj" };
 function streakDice(F, kind = "racha") {
   const K = DICE_KIND[kind];
-  const r = E.streakRoll(K.n(F), F.enc?.lvl || ch.level, stats(), E.diffOf(ch), isEasy(), K.odds);
+  const r = E.streakRoll(K.n(F), F.enc?.lvl || ch.level, stats(), E.diffOf(ch), isEasy(), K.odds, E.setOwned(ch));
   if (!r) return null;
   r.kind2 = kind; r.F = F;
   ch.stats.diceRolls = (ch.stats.diceRolls || 0) + 1;
-  lineLog({ ev: "dice", kind, streak: K.n(F), roll: r.roll, need: r.need, win: !!r.win, prize: r.win ? (r.gold ? { gold: r.gold } : { rarity: r.item?.rarity, name: r.item ? E.itemName(r.item) : null }) : null });
+  lineLog({ ev: "dice", kind, streak: K.n(F), roll: r.roll, need: r.need, win: !!r.win, prize: r.win ? (r.gold ? { gold: r.gold } : { rarity: r.item?.rarity, name: r.item ? E.itemName(r.item) : null }) : null, oldSet: r.item2 ? { rarity: r.item2.rarity, name: E.itemName(r.item2) } : undefined });
   if (!r.win) return addLog(`${dieIco(kind)} ${K.name}: sale <b>${r.roll}</b>; ganabas con ${r.need === 1 ? "un 1" : `1 a ${r.need}`} (${r.need}% de probabilidad). Sin premio.`, "dice"), r;
   ch.stats.diceWins = (ch.stats.diceWins || 0) + 1;
   if (!r.gold) markUnid(r.item);
+  if (r.item2) markUnid(r.item2);
   // The prize is yours, but it shows up (purse, bag, log) only when the dice reveal it, so the inventory
   // doesn't give it away first. r.grant() is called by the show at the reveal, and also if the show is
   // closed early, after a while in any case, or when the page goes away: it can't be lost.
@@ -3446,6 +3460,12 @@ function streakDice(F, kind = "racha") {
       logDrops([r.item], { tier: "racha", lvl: F.enc?.lvl || ch.level });
     }
     r.where = where;
+    // the second prize: a piece of an old set
+    if (r.item2) {
+      r.where2 = stow(r.item2) || (!F.over && S.F === F ? (F.ground.items.push(r.item2), "al suelo") : (ch.stash.push(r.item2), "al alijo"));
+      logDrops([r.item2], { tier: "racha", lvl: F.enc?.lvl || ch.level });
+      addLog(`${dieIco(kind)} Y de segundo premio, una pieza de un conjunto antiguo: <b style="color:${E.itemColor(r.item2)}">${esc(r.item2.unid ? `${RARITY[r.item2.rarity]?.name || ""} sin identificar` : E.itemName(r.item2))}</b> <span class="dim">(va ${r.where2})</span>.`, "good");
+    }
     const what = r.gold ? `<b>${r.gold} de oro</b>` : `<b style="color:${E.itemColor(r.item)}">${esc(r.item.unid ? `${RARITY[r.item.rarity]?.name || ""} sin identificar` : E.itemName(r.item))}</b>`;
     addLog(`${dieIco(kind)} <b>¡${K.name}!</b> Sale ${r.roll}, y ganabas con ${r.need === 1 ? "un 1" : `1 a ${r.need}`}. Dado de premio: ${r.face}${r.bonus ? ` + ${r.bonus}` : ""} = <b>${r.total}</b>: ${what}${where ? ` <span class="dim">(va ${where})</span>` : ""}.`, "good");
     save(); renderHud(); renderPanels();
@@ -3610,6 +3630,13 @@ function showDice(r, fast = false) {
     if (r.item) {
       const name = r.item.unid ? `${RARITY[r.item.rarity]?.name || ""} sin identificar` : E.itemName(r.item);
       res.after(h(`<div class="win-item dice-got${BEAM_RANK[r.item.rarity] ? " top" : ""}" style="--c:${color}">${itemIco(r.item)}<span>${esc(name)}${r.where ? `<small>va ${esc(r.where)}</small>` : ""}</span></div>`));
+    }
+    // the second prize: a piece of an old set, under the first
+    if (r.item2) {
+      const c2 = E.itemColor(r.item2), name2 = r.item2.unid ? `${RARITY[r.item2.rarity]?.name || ""} sin identificar` : E.itemName(r.item2);
+      ([...box.querySelectorAll(".dice-got")].pop() || res).after(h(`<div class="win-item dice-got dice-got2${BEAM_RANK[r.item2.rarity] ? " top" : ""}" style="--c:${c2}">${itemIco(r.item2)}<span><small class="dice-2nd">Segundo premio · conjunto antiguo</small>${esc(name2)}${r.where2 ? `<small>va ${esc(r.where2)}</small>` : ""}</span></div>`));
+      // its own sound, once the first prize's has had its moment
+      setTimeout(() => { if (!box.isConnected) return; burst(c2, 24); sfx.secondPrize(r.item2.rarity); }, 1100);
     }
     box.classList.add(top ? "jackpot" : "prized");
     box.style.setProperty("--pc", color);
@@ -5300,10 +5327,6 @@ const pickingAll = () => [...PICKUP_KEYS].every((k) => ch.pickup?.[k] !== false)
 
 // Background animations (fog, rain, embers, glows that loop forever) can be turned off: the CPU and GPU
 // rest. One-off effects (hits, dice, celebrations) still play. A setting of this device, like the sound.
-// The level sets drop at (Opciones; per character): the 40 levels below it and itself. Never above the
-// character's level; unset (0) follows each item's own level.
-const setLevel = () => (ch?.setLevel > 0 ? Math.min(ch.setLevel, ch.level) : 0);
-Object.defineProperty(E.opts, "setLevel", { get: setLevel });
 const calmOn = () => localStorage.getItem("rpgCalm") === "1";
 const applyCalm = () => document.body.classList.toggle("calm", calmOn());
 applyCalm();
@@ -5339,9 +5362,6 @@ function openOptions() {
     <h4>Índice de oído</h4>
     <label class="pickopt"><input type="checkbox" id="optRateTag" ${ch.rateTag ? "checked" : ""}><span>Marcar las frases nuevas como fáciles o difíciles</span></label>
     <p class="dim">Antes de responder una frase que nunca has oído, una etiqueta dice cuánto se espera que aciertes: fácil, media, difícil o brutal. No muestra ninguna palabra.</p>
-    <h4>Conjuntos que caen</h4>
-    <label class="pickopt spanopt">Conjuntos de nivel <input type="number" id="optSetLvl" min="1" max="${ch.level}" step="1" value="${setLevel() || ""}" placeholder="—" inputmode="numeric"> y hasta ${E.SET_SPAN} niveles por debajo</label>
-    <p class="dim">Con 300, caen conjuntos de entre el nivel 260 y el 300, estés donde estés. No puede pasar de tu nivel (${ch.level}). En blanco, cada objeto trae conjuntos de cerca de su propio nivel.</p>
     <h4>Qué recoge el botón de recoger</h4>
     <p class="dim">Al acabar un combate, el botón principal recoge solo lo que marques aquí; lo demás se queda en el suelo, y siempre puedes recogerlo a mano con un clic.</p>
     ${PICKUP.map((g) => `<fieldset class="pickgroup"><legend>${g.title}${g.hint ? ` <span class="dim">· ${g.hint}</span>` : ""}</legend>${g.keys.map(box).join("")}</fieldset>`).join("")}
@@ -5354,12 +5374,6 @@ function openOptions() {
   d.querySelectorAll("[data-lang]").forEach((b) => (b.onclick = () => { if (b.dataset.lang !== lang()) setLang(b.dataset.lang); }));
   d.querySelector("#optRateTag").onchange = (e) => { ch.rateTag = e.target.checked; save(); if (S.F) rateTag(S.F.checked ? null : S.F.rate, $("#playBtn")?.closest(".excontrols")); };
   d.querySelector("#optAnim").onchange = (e) => { localStorage.setItem("rpgCalm", e.target.checked ? "0" : "1"); applyCalm(); };
-  d.querySelector("#optSetLvl").onchange = (e) => {
-    const n = Math.round(Number(e.target.value));
-    ch.setLevel = e.target.value.trim() && n > 0 ? Math.min(n, ch.level) : 0;
-    e.target.value = ch.setLevel || "";
-    save();
-  };
   const sync = () => { save(); renderGround(); };
   d.querySelectorAll("[data-pick]").forEach((c) => (c.onchange = () => {
     ch.pickup ||= {};

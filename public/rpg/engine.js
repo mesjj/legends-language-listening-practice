@@ -147,8 +147,16 @@ export const TOP = {
 export function makeTopItem(rarity, ilvl, slot = null) {
   // about a third of the time, a piece of the tier's own set, once you're near its level
   const sets = setPool((s) => s.tier === rarity, ilvl, 4).flatMap((s) => s.pieces.filter((p) => !slot || BASE[p.base].slot === slot).map((p) => [s, p]));
-  if (sets.length && chance(0.35)) {
+  if (sets.length && chance(TOP_SET_SHARE)) {
     const [set, piece] = pick(sets);
+    return topSetPiece(rarity, set, piece, ilvl);
+  }
+  return topPlain(rarity, ilvl, slot);
+}
+// a piece of a top-tier set (ancestral, legendary, mythic sets): the set's piece, with some of the tier's extras
+export const TOP_SET_SHARE = 0.35;
+export function topSetPiece(rarity, set, piece, ilvl) {
+  {
     // the best-made version of its base you could find at this level, and some of the tier's extras
     const better = BASES.filter((b) => (b.root || b.id) === piece.base && b.lvl <= ilvl).sort((a, b) => b.lvl - a.lvl)[0];
     const it = makeSetItem(set, { ...piece, base: better?.id || piece.base }, ilvl);
@@ -163,6 +171,8 @@ export function makeTopItem(rarity, ilvl, slot = null) {
     it.flavor = TOP_FLAVORS[rarity];
     return it;
   }
+}
+function topPlain(rarity, ilvl, slot) {
   const T = TOP[rarity], base = pickBase(ilvl, slot);
   const it = makeItem(base.id, rarity, ilvl);
   it.name = `${BASE[base.root || base.id].name} ${pick(TOP_NAMES[rarity])}`;
@@ -171,7 +181,7 @@ export function makeTopItem(rarity, ilvl, slot = null) {
     const a = rollAffix(chance(0.5) ? PREFIXES : SUFFIXES, base, L, taken) || rollAffix(PREFIXES, base, L, taken) || rollAffix(SUFFIXES, base, L, taken);
     if (a) add(a.prop, Math.max(1, Math.round(a.value * T.boost)));
   }
-  const listen = base.slot === "weapon" ? [["dmgDictation", 20, 40], ["dmgCloze", 20, 40], ["comboStart", 1, 3]] : [["replayCost", 15, 30], ["hintCost", 15, 35], ["xp", 5, 10], ["freeReplay", 1, 1]];
+  const listen = base.slot === "weapon" ? [["dmgDictation", 20, 40], ["dmgCloze", 20, 40], ["comboStart", 1, 2]] : [["replayCost", 15, 30], ["hintCost", 15, 35], ["xp", 5, 10], ["freeReplay", 1, 1]];
   for (const [k, a, b] of listen.sort(() => Math.random() - 0.5).slice(0, T.listen)) add(k, rnd(a, b));
   if (base.dmg) add("dmgPct", rnd(...T.pct));
   if (base.def) add("armorPct", rnd(...T.pct));
@@ -287,14 +297,13 @@ function plainRoll(mf, bonus) {
 
 const UNIQUE_SPAN = 15;
 // Sets drop from the ones near a level, up to SET_SPAN below it, as uniques do; with none that near
-// (there are fewer sets than uniques), the nearest ones below. The level is the item's own, or the one the
-// player picks in Opciones (main.js makes opts.setLevel read it, never above the character's level).
+// (there are fewer sets than uniques), the nearest ones below. Sets further below come only from the dice,
+// as their second prize (oldSetPick).
 export const SET_SPAN = 40;
-export const opts = { setLevel: 0 };
-// ok: which sets (tier); slack: how far above the item's level one may be when it follows the item
+// ok: which sets (tier); slack: how far above the item's level one may be
 function setPool(ok, ilvl, slack) {
-  const pick = opts.setLevel > 0 ? opts.setLevel : 0, at = pick || ilvl;
-  const list = SETS.filter((s) => ok(s) && s.lvl <= at + (pick ? 0 : slack));
+  const at = ilvl;
+  const list = SETS.filter((s) => ok(s) && s.lvl <= at + slack);
   const near = list.filter((s) => s.lvl >= at - SET_SPAN);
   if (near.length || !list.length) return near;
   const top = Math.max(...list.map((s) => s.lvl));
@@ -379,15 +388,32 @@ export function propText(prop, v) {
   return p.fmt.replace("{v}", v).replace("+-", "−");
 }
 // All of an item's properties, including socketed gems, merged.
+// Rings and necklaces have no base to grow with (a weapon's damage and armour's defence rise with each
+// higher base), and their affixes stop growing by level 38. So they carry their own stats, by item level,
+// on top of their properties, like a base would: rings +1% damage per 8 levels and +1% life per 20,
+// necklaces +1% damage per 6 and +1% to all attributes per 25. Worked out from the item's level, so
+// jewellery found before this has them too. (2026-11-29)
+export function jewelImplicit(it) {
+  const b = BASE[it?.base];
+  if (!b?.jewel || (b.slot !== "ring" && b.slot !== "neck") || !(it.ilvl > 0)) return null;
+  const L = it.ilvl, out = b.slot === "ring" ? { dmgPct: Math.floor(L / 8), lifePct: Math.floor(L / 20) } : { dmgPct: Math.floor(L / 6), allStatsPct: Math.floor(L / 25) };
+  for (const k of Object.keys(out)) if (!out[k]) delete out[k];
+  return Object.keys(out).length ? out : null;
+}
+// the streak a fight starts with (comboStart): 1 or 2 at most, on an item and in all
+export const COMBO_START_MAX = 2;
 export function itemProps(it) {
   const out = { ...it.props };
   const slot = BASE[it.base]?.slot;
+  const jw = jewelImplicit(it);
+  if (jw) for (const [k, v] of Object.entries(jw)) out[k] = (out[k] || 0) + v;
   for (const g of it.gems || []) {
     const e = socketEffect(g, slot);
     out[e.prop] = (out[e.prop] || 0) + e.value;
   }
   const rs = runaSetOf(it);
   if (rs) for (const [k, v] of Object.entries(rs.bonus[runaKind(slot)])) out[k] = (out[k] || 0) + v;
+  if (out.comboStart > COMBO_START_MAX) out.comboStart = COMBO_START_MAX; // items made before the cap
   return out;
 }
 // Plain items (white) are the ones a rune set wakes up in.
@@ -566,7 +592,7 @@ export function charStats(ch) {
     dmgDictation: P.dmgDictation || 0, dmgCloze: P.dmgCloze || 0,
     replayCost: clamp(P.replayCost || 0, 0, 80), hintCost: clamp(P.hintCost || 0, 0, 90),
     freeReplay: P.freeReplay || 0, slowFree: !!P.slowFree, typoTol: P.typoTol || 0, nearExact: !!P.nearExact,
-    comboStart: P.comboStart || 0, comboKeep: !!P.comboKeep,
+    comboStart: Math.min(COMBO_START_MAX, P.comboStart || 0), comboKeep: !!P.comboKeep, // comboStart held to 2, however many items carry it
     potion: P.potion || 0, beltSlots, mf: P.mf || 0, gf: P.gf || 0, xp: P.xp || 0,
     spellDmg: P.spellDmg || 0, magicWeapon: !!(weapon && BASE[weapon.base].magic),
   };
@@ -739,7 +765,7 @@ export const PRIZES = [ // [lowest total, kind, what it's called]
 // the subjunctive streak's dice (Leyendas, main.js): subjunctive verbs are rare in a line, so they roll from the first one,
 // at better odds: 5%, two points more per verb, at most 30%
 export const subjDiceChance = (n) => (n < 1 ? 0 : Math.min(30, 5 + 2 * (n - 1)));
-export function streakRoll(n, lvl, st, D = DIFFICULTY.medio, easy = false, odds = diceChance) {
+export function streakRoll(n, lvl, st, D = DIFFICULTY.medio, easy = false, odds = diceChance, owned = null) {
   const need = odds(n);
   if (!need) return null;
   const roll = 1 + Math.floor(Math.random() * 100);
@@ -754,7 +780,67 @@ export function streakRoll(n, lvl, st, D = DIFFICULTY.medio, easy = false, odds 
   else if (kind === "gem") out.item = makeGem(pick(Object.keys(GEMS)), Math.min(2, gemGrade(lvl) + 1));
   else if (kind === "item") out.item = randomItem(lvl + 2, st.mf || 0, 5, null, D, 1, easy && label.includes("único") ? "unique" : chance(0.25) ? "unique" : chance(1 / 3) ? "set" : "rare"); // 25% unique, 25% set, 50% rare
   else out.item = randomItem(lvl + 2, st.mf || 0, 5, null, D, 1, kind);
+  // a second prize, now and then: a piece of an old set (oldSetOdds' weights: missing pieces first, tier sets rare)
+  if (!easy && !D?.noTop && chance(DICE_OLD_SET)) out.item2 = oldSetPick(lvl + 2, owned);
   return out;
+}
+// Old sets: sets more than SET_SPAN below a drop's level, which the normal set roll no longer brings. Only
+// the dice bring them (their second prize, oldSetPick), and these odds (once per item drop, when monsters
+// dropped them too) now only weigh which piece comes. For a plain set (green), oldSetChance(gap) grows with how far past SET_SPAN below you it is: nothing at the
+// edge, about a unique's chance (1.2%) 60 levels past it, about a rare's (8%) 200 past it.
+// - Pieces you don't have yet (worn, in the bag or the stash, identified or not), of a set whose shirt you don't
+//   have: that chance times oldSetBoost(gap) (more the further below you), and never under OLD_FLOOR for the
+//   set's missing pieces together, so even a set just past the edge sends one about every 100 lines.
+//   All of them together are held to OLD_MISSING_CAP.
+// - Pieces you have, and any piece of a set whose shirt you have: a fifth of oldSetChance (OLD_DUP), shared
+//   among its pieces; all together held to OLD_SET_CAP.
+// Ancestral, legendary and mythic sets follow the same rules times TOP_SET_RATIO: how much rarer a piece of
+// that tier's set is than a plain set piece in a normal drop (the tier's chance × TOP_SET_SHARE ÷ the set
+// chance, from goodRoll/topOdds), and they come with their tier's rarity and extras (topSetPiece).
+// The piece is made at the roll's level, so you can wear it.
+export const OLD_SET_CAP = 0.05, OLD_MISSING_CAP = 0.15, OLD_DUP = 0.2, OLD_FLOOR = 0.012;
+export const TOP_SET_RATIO = { ancestral: (0.006 * TOP_SET_SHARE) / 0.03, legendario: (0.006 * 0.3 * TOP_SET_SHARE) / 0.03, mitico: (0.006 * 0.09 * TOP_SET_SHARE) / 0.03 };
+export function oldSetChance(gap) {
+  if (gap <= 0) return 0;
+  if (gap <= 60) return 0.012 * (gap / 60);
+  return Math.min(0.08, 0.012 + (0.068 * (gap - 60)) / 140);
+}
+export const oldSetBoost = (gap) => Math.min(9, 1 + Math.max(0, gap) / 25);
+// what of the sets the character has: "<set id>|<piece name>" of every piece owned, and the set ids whose shirt they own
+export function setOwned(ch) {
+  const pieces = new Set(), shirts = new Set(Object.keys(ch?.shirts || {}).filter((k) => ch.shirts[k]));
+  for (const it of [...Object.values(ch?.equip || {}), ...(ch?.inv || []), ...(ch?.stash || [])]) {
+    if (!it) continue;
+    if (it.set) pieces.add(`${it.set}|${it.name}`);
+    if (it.setShirt) shirts.add(it.setShirt);
+  }
+  return { pieces, shirts };
+}
+export function oldSetOdds(ilvl, owned = null) {
+  const have = [], miss = [];
+  for (const set of SETS) {
+    const gap = ilvl - set.lvl - SET_SPAN, base = oldSetChance(gap) * (set.tier ? TOP_SET_RATIO[set.tier] || 0 : 1);
+    if (!(base > 0)) continue;
+    const done = !owned || owned.shirts.has(set.id);
+    const missing = done ? [] : set.pieces.filter((pc) => !owned.pieces.has(`${set.id}|${pc.name}`));
+    const each = (base / set.pieces.length) * OLD_DUP;
+    const floor = (OLD_FLOOR * (set.tier ? TOP_SET_RATIO[set.tier] : 1)) / (missing.length || 1);
+    for (const piece of set.pieces) {
+      if (missing.includes(piece)) miss.push({ set, piece, p: Math.max(floor, (base / set.pieces.length) * oldSetBoost(gap)) });
+      else have.push({ set, piece, p: each });
+    }
+  }
+  const cap = (list, max) => { const t = list.reduce((a, x) => a + x.p, 0), k = t > max ? max / t : 1; for (const x of list) x.p *= k; return t * k; };
+  const tHave = cap(have, OLD_SET_CAP), tMiss = cap(miss, OLD_MISSING_CAP);
+  return { list: [...miss, ...have], have: tHave, missing: tMiss, total: tHave + tMiss };
+}
+// the dice's second prize: one old-set piece picked by the same weights, whatever their total
+export const DICE_OLD_SET = 0.25;
+export function oldSetPick(ilvl, owned = null) {
+  const { list } = oldSetOdds(ilvl, owned);
+  let r = Math.random() * list.reduce((a, x) => a + x.p, 0);
+  for (const x of list) if ((r -= x.p) < 0) return x.set.tier ? topSetPiece(x.set.tier, x.set, x.piece, ilvl) : makeSetItem(x.set, x.piece, ilvl);
+  return null;
 }
 export function lootFor(m, ch, st, D = DIFFICULTY.medio, good = 1, luck = 1) {
   const out = [];

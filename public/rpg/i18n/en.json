@@ -5433,4 +5433,13 @@
 "Subjuntivo":"Subjunctive",
 "Subjuntivo:":"Subjunctive:",
 "se acaba tu racha de subjuntivo de {0}":"your subjunctive streak of {0} ends",
-"Fallas el subjuntivo":"You miss the subjunctive"}
+"Fallas el subjuntivo":"You miss the subjunctive",
+"Fue":"Was",
+"Des":"Un",
+"Necesitas nivel {0}":"Requires level {0}",
+"Necesitas {0} de fuerza":"Requires {0} strength",
+"Necesitas {0} de destreza":"Requires {0} dexterity",
+"{0} Y de segundo premio, una pieza de un conjunto antiguo:":"{0} And as second prize, a piece from an ancient set:",
+"Segundo premio · conjunto antiguo":"Second prize · ancient set",
+"Los anillos y collares no tienen base que crezca: esto crece con su nivel, encima de sus propiedades.":"Rings and necklaces have no base that grows: this grows with their level, on top of their properties.",
+"Por su nivel ({0}): {1}":"By its level ({0}): {1}"}
