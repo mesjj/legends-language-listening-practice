@@ -48,6 +48,13 @@ function toast(msg, cls = "", ms = 2400) {
 const icon = (name, color, cls = "") =>
   `<i class="ico ${cls}" style="-webkit-mask-image:url(rpg/icons/${name}.svg);mask-image:url(rpg/icons/${name}.svg);background:${color}"></i>`;
 // still: without the glow filter (for long lists, where many filters make scrolling stutter)
+// an item you can't wear yet: red stripes edged in grey over its own background (a red tint looked like a legendary's) and what's missing
+function noreqMark(it) {
+  const lvl = E.itemLevelReq(it), req = BASE[it.base]?.req || {}, st = E.charStats(ch);
+  const why = ch.level < lvl ? `Nv ${lvl}` : st.str < (req.str || 0) ? "Fue" : st.dex < (req.dex || 0) ? "Des" : "";
+  const tip = ch.level < lvl ? `Necesitas nivel ${lvl}` : why === "Fue" ? `Necesitas ${req.str} de fuerza` : why === "Des" ? `Necesitas ${req.dex} de destreza` : "No cumples los requisitos";
+  return `<span class="noreq" title="${tip}">${why ? `<b>${why}</b>` : ""}</span>`;
+}
 const itemIco = (it, still = false) => (it.kind === "relic" ? `<span class="ico relic-ico" aria-hidden="true"><i></i></span>` : itemIconSvg(it, "", { still }) || icon(E.itemIcon(it), E.itemColor(it)));
 // what fills a socket: a gem or a runa
 const sockColor = (g) => (g.runa ? RUNA_TIERS[RUNA[g.runa].tier].color : GEMS[g.gem].shades?.[g.grade] || GEMS[g.gem].color);
@@ -118,6 +125,16 @@ function identifyOld() {
 // Runes were taken out of the game. In an older save, loose ones are sold at their price, socketed
 // ones come out (refunded the same, so the socket is free again), and a runeword keeps everything it
 // gave, the runes' own effects included, with its sockets closed. Then it's an ordinary item.
+// comboStart is held to 2 (E.COMBO_START_MAX, 2026-11-29): items made before then had up to 4 (13 from set
+// bonuses, which live in data.js and are already fixed). Lower the ones you own, so their tooltip says it too.
+function capComboStart() {
+  if (!ch) return;
+  let n = 0;
+  for (const it of [...Object.values(ch.equip || {}), ...ch.inv, ...(ch.stash || []), ...Object.values(ch.shirts || {})]) {
+    if (it?.props?.comboStart > E.COMBO_START_MAX) { it.props.comboStart = E.COMBO_START_MAX; n++; }
+  }
+  if (n) save();
+}
 function dropRunes() {
   if (!ch) return;
   const all = () => [...Object.values(ch.equip || {}), ...ch.inv, ...(ch.stash || [])].filter(Boolean);
@@ -865,6 +882,8 @@ function tooltipHtml(it, compare = true) {
   const sortP = (o) => Object.entries(o).sort((a, b) => (E.PROP_ORDER(a[0]) - E.PROP_ORDER(b[0])));
   const plist = (o) => sortP(o).map(([k, v]) => `<div>${esc(E.propText(k, v))}</div>`).join("");
   {
+    const jw = E.jewelImplicit(it);
+    if (jw && !it.unid) out += `<div class="tline jewelimp" title="Los anillos y collares no tienen base que crezca: esto crece con su nivel, encima de sus propiedades.">Por su nivel (${it.ilvl}): ${sortP(jw).map(([k, v]) => esc(E.propText(k, v))).join(", ")}</div>`;
     const props = sortP(it.props);
     if (props.length) out += `<div class="tprops">` + props.map(([k, v]) => `<div>${esc(E.propText(k, v))}</div>`).join("") + `</div>`;
   }
@@ -1274,7 +1293,8 @@ function listProps(it) {
   if (it.kind === "runa") return [["w", "Arma"], ["a", "Armadura"], ["o", "Escudo"]].map(([k, l]) => `<div><span class="dim">${l}:</span> ${esc(E.propText(...RUNA[it.runa][k]))}</div>`).join("");
   if (it.kind === "relic") return `En el Montón: cada ${MOUND_STEP} gemas perfectas, un mítico o una mascota o montura de nivel alto`;
   if (it.unid) return `<span class="unid">Sin identificar</span>`;
-  let out = Object.entries(it.props).sort((a, b) => E.PROP_ORDER(a[0]) - E.PROP_ORDER(b[0])).map(([k, v]) => `<div>${esc(E.propText(k, v))}</div>`).join("");
+  const jw = E.jewelImplicit(it);
+  let out = (jw ? Object.entries(jw).map(([k, v]) => `<div class="jewelimp">${esc(E.propText(k, v))}</div>`).join("") : "") + Object.entries(it.props).sort((a, b) => E.PROP_ORDER(a[0]) - E.PROP_ORDER(b[0])).map(([k, v]) => `<div>${esc(E.propText(k, v))}</div>`).join("");
   if (it.set) { const st = SETS.find((x) => x.id === it.set); out += `<div style="color:${RARITY[st.tier || "set"].color}">${esc(st.name)}</div>`; }
   return out || `<span class="dim">—</span>`;
 }
@@ -1625,7 +1645,7 @@ function grid(list, size) {
   // never hide anything: a bag that somehow holds more than it should shows the extra too
   for (let i = 0; i < Math.max(size, list.length); i++) {
     const it = list[i];
-    out += it ? `<button class="cell item r-${it.rarity}" data-id="${it.id}">${itemIco(it)}${shirtMark(it)}${it.sockets ? `<span class="sock">${it.gems.length}/${it.sockets}</span>` : ""}${!it.kind && !E.canEquip(ch, it) ? `<span class="noreq"></span>` : ""}</button>` : `<span class="cell"></span>`;
+    out += it ? `<button class="cell item r-${it.rarity}" data-id="${it.id}">${itemIco(it)}${shirtMark(it)}${it.sockets ? `<span class="sock">${it.gems.length}/${it.sockets}</span>` : ""}${!it.kind && !E.canEquip(ch, it) ? noreqMark(it) : ""}</button>` : `<span class="cell"></span>`;
   }
   return out;
 }
@@ -2038,7 +2058,7 @@ function townScene(tab) {
   return `<div class="townscene" style="background-image:url('${new URL(`rpg/scenes/v-${tab}.png`, location.href).href}')" aria-hidden="true">${fx}${tab === "camisetas" ? hungShirts() : ""}</div>`;
 }
 function renderTown() {
-  dropRunes(); necklacesToShirts(); attuneTunjo();
+  dropRunes(); capComboStart(); necklacesToShirts(); attuneTunjo();
   const st = stats();
   ch.life = st.maxLife; ch.mana = st.maxMana; // rest in town
   S.townTab = S.townTab === "collares" ? "camisetas" : S.townTab === "gamble" || S.townTab === "coleccion" ? "merchant" : S.townTab || "merchant"; // (Apuestas and Colección are gone)
@@ -2260,7 +2280,7 @@ function continuePlace() {
   enterZone(P.zone, P.mode || undefined, z.endless ? L.depth : undefined);
 }
 function renderMap() {
-  useEpisodeZones(); migrateModes(); identifyOld(); dropRunes(); necklacesToShirts(); attuneTunjo();
+  useEpisodeZones(); migrateModes(); identifyOld(); dropRunes(); capComboStart(); necklacesToShirts(); attuneTunjo();
   seedRating(); loadWordfreq();
   // prizes for zones finished before there were prizes (or when the bag was full)
   if (S.T) for (const z of ZONES) zoneRewards(z);
@@ -3410,18 +3430,22 @@ function countToday() {
 // ---------- the streak dice (E.streakRoll) ----------
 // Rolled when the line is answered; the dice play out over the stage a moment later, and the prize (gold
 // to your purse, the thing to your bag, or the stash, or the ground) is given when they reveal it (r.grant).
-// Two streaks roll their own dice: the streak (perfect lines) and the ear streak (perfect lines heard only once).
-const DICE_KIND = { racha: { name: "Dados de la racha", n: (F) => F.combo }, oido: { name: "Dados de oído", n: (F) => F.ear } };
+// Three streaks roll their own dice: the streak (perfect lines), the ear streak (perfect lines heard only once)
+// and the subjunctive streak (subjunctive verbs in the episode's lines written right, in a row: ch.subjStreak),
+// which rolls from its first verb at better odds (E.subjDiceChance).
+const DICE_KIND = { racha: { name: "Dados de la racha", n: (F) => F.combo }, oido: { name: "Dados de oído", n: (F) => F.ear }, subj: { name: "Dados del subjuntivo", n: () => ch.subjStreak || 0, odds: E.subjDiceChance } };
+const DICE_CLS = { oido: " ear", subj: " subj" };
 function streakDice(F, kind = "racha") {
   const K = DICE_KIND[kind];
-  const r = E.streakRoll(K.n(F), F.enc?.lvl || ch.level, stats(), E.diffOf(ch), isEasy());
+  const r = E.streakRoll(K.n(F), F.enc?.lvl || ch.level, stats(), E.diffOf(ch), isEasy(), K.odds, E.setOwned(ch));
   if (!r) return null;
   r.kind2 = kind; r.F = F;
   ch.stats.diceRolls = (ch.stats.diceRolls || 0) + 1;
-  lineLog({ ev: "dice", kind, streak: K.n(F), roll: r.roll, need: r.need, win: !!r.win, prize: r.win ? (r.gold ? { gold: r.gold } : { rarity: r.item?.rarity, name: r.item ? E.itemName(r.item) : null }) : null });
+  lineLog({ ev: "dice", kind, streak: K.n(F), roll: r.roll, need: r.need, win: !!r.win, prize: r.win ? (r.gold ? { gold: r.gold } : { rarity: r.item?.rarity, name: r.item ? E.itemName(r.item) : null }) : null, oldSet: r.item2 ? { rarity: r.item2.rarity, name: E.itemName(r.item2) } : undefined });
   if (!r.win) return addLog(`${dieIco(kind)} ${K.name}: sale <b>${r.roll}</b>; ganabas con ${r.need === 1 ? "un 1" : `1 a ${r.need}`} (${r.need}% de probabilidad). Sin premio.`, "dice"), r;
   ch.stats.diceWins = (ch.stats.diceWins || 0) + 1;
   if (!r.gold) markUnid(r.item);
+  if (r.item2) markUnid(r.item2);
   // The prize is yours, but it shows up (purse, bag, log) only when the dice reveal it, so the inventory
   // doesn't give it away first. r.grant() is called by the show at the reveal, and also if the show is
   // closed early, after a while in any case, or when the page goes away: it can't be lost.
@@ -3436,6 +3460,12 @@ function streakDice(F, kind = "racha") {
       logDrops([r.item], { tier: "racha", lvl: F.enc?.lvl || ch.level });
     }
     r.where = where;
+    // the second prize: a piece of an old set
+    if (r.item2) {
+      r.where2 = stow(r.item2) || (!F.over && S.F === F ? (F.ground.items.push(r.item2), "al suelo") : (ch.stash.push(r.item2), "al alijo"));
+      logDrops([r.item2], { tier: "racha", lvl: F.enc?.lvl || ch.level });
+      addLog(`${dieIco(kind)} Y de segundo premio, una pieza de un conjunto antiguo: <b style="color:${E.itemColor(r.item2)}">${esc(r.item2.unid ? `${RARITY[r.item2.rarity]?.name || ""} sin identificar` : E.itemName(r.item2))}</b> <span class="dim">(va ${r.where2})</span>.`, "good");
+    }
     const what = r.gold ? `<b>${r.gold} de oro</b>` : `<b style="color:${E.itemColor(r.item)}">${esc(r.item.unid ? `${RARITY[r.item.rarity]?.name || ""} sin identificar` : E.itemName(r.item))}</b>`;
     addLog(`${dieIco(kind)} <b>¡${K.name}!</b> Sale ${r.roll}, y ganabas con ${r.need === 1 ? "un 1" : `1 a ${r.need}`}. Dado de premio: ${r.face}${r.bonus ? ` + ${r.bonus}` : ""} = <b>${r.total}</b>: ${what}${where ? ` <span class="dim">(va ${where})</span>` : ""}.`, "good");
     save(); renderHud(); renderPanels();
@@ -3506,7 +3536,7 @@ function celebrateWin(opts, retry) {
   setTimeout(() => layer.remove(), stay + 500);
   if (animal) celebrateWin.animalT = setTimeout(animalCheer, stay + 500);
 }
-const dieIco = (kind = "racha") => `<i class="die-ico${kind === "oido" ? " ear" : ""}" aria-hidden="true"></i>`;
+const dieIco = (kind = "racha") => `<i class="die-ico${DICE_CLS[kind] || ""}" aria-hidden="true"></i>`;
 // Two percentile dice tumble and land; on a win, the gold prize die (a d20) rolls too, and the prize shows.
 const pendingDice = new Set(); // rolls waiting for another show to end (they go before a victory celebration)
 function showDice(r, fast = false) {
@@ -3527,12 +3557,12 @@ function showDice(r, fast = false) {
   show.classList.remove("out");
   const done = (box) => { box.remove(); if (!stack.children.length) show.remove(); };
   const tens = (v) => String(Math.floor((v % 100) / 10)) + "0", ones = (v) => String(v % 10);
-  const box = h(`<div class="dicebox${kind === "oido" ? " ear" : ""}" data-kind="${kind}"><i class="dice-bulbs" aria-hidden="true"></i>
-      <div class="dice-kind">${kind === "oido" ? "Dados de oído" : "Dados de la racha"}</div>
+  const box = h(`<div class="dicebox${DICE_CLS[kind] || ""}" data-kind="${kind}"><i class="dice-bulbs" aria-hidden="true"></i>
+      <div class="dice-kind">${DICE_KIND[kind].name}</div>
       <div class="dice-row"><span class="die d10" data-v="${tens(r.roll)}">${tens(r.roll)}</span><span class="die d10" data-v="${ones(r.roll)}">${ones(r.roll)}</span></div>
       <div class="dice-need">gana con ${r.need === 1 ? "un 1" : `1 a ${r.need}`}</div>
       <div class="dice-res"></div></div>`);
-  kind === "oido" ? stack.append(box) : stack.prepend(box);
+  kind === "racha" ? stack.prepend(box) : stack.append(box);
   box._r = r; r.box = box;
   box._fast = () => { fast = true; }; // Enter while rolling: everything lands at once
   const rain = (color, n) => coinRain(show, color, n);
@@ -3587,7 +3617,7 @@ function showDice(r, fast = false) {
     box.querySelector(".dice-need").after(h(`<div class="dice-row prize"></div>`));
     const row = box.querySelector(".dice-row.prize");
     row.append(d20);
-    if (r.bonus) row.append(h(`<span class="dice-bonus">+${r.bonus} <small>${kind === "oido" ? "oído" : "racha"}</small></span>`));
+    if (r.bonus) row.append(h(`<span class="dice-bonus">+${r.bonus} <small>${{ oido: "oído", subj: "subjuntivo" }[kind] || "racha"}</small></span>`));
     if (!fast) sfx.dice();
     await tumble(d20, Array.from({ length: 20 }, (_, i) => String(i + 1)), 900);
     if (!box.isConnected) return;
@@ -3600,6 +3630,13 @@ function showDice(r, fast = false) {
     if (r.item) {
       const name = r.item.unid ? `${RARITY[r.item.rarity]?.name || ""} sin identificar` : E.itemName(r.item);
       res.after(h(`<div class="win-item dice-got${BEAM_RANK[r.item.rarity] ? " top" : ""}" style="--c:${color}">${itemIco(r.item)}<span>${esc(name)}${r.where ? `<small>va ${esc(r.where)}</small>` : ""}</span></div>`));
+    }
+    // the second prize: a piece of an old set, under the first
+    if (r.item2) {
+      const c2 = E.itemColor(r.item2), name2 = r.item2.unid ? `${RARITY[r.item2.rarity]?.name || ""} sin identificar` : E.itemName(r.item2);
+      ([...box.querySelectorAll(".dice-got")].pop() || res).after(h(`<div class="win-item dice-got dice-got2${BEAM_RANK[r.item2.rarity] ? " top" : ""}" style="--c:${c2}">${itemIco(r.item2)}<span><small class="dice-2nd">Segundo premio · conjunto antiguo</small>${esc(name2)}${r.where2 ? `<small>va ${esc(r.where2)}</small>` : ""}</span></div>`));
+      // its own sound, once the first prize's has had its moment
+      setTimeout(() => { if (!box.isConnected) return; burst(c2, 24); sfx.secondPrize(r.item2.rarity); }, 1100);
     }
     box.classList.add(top ? "jackpot" : "prized");
     box.style.setProperty("--pc", color);
@@ -3657,7 +3694,7 @@ document.addEventListener("click", (e) => { if (e.target.closest(".diceshow.won:
 function renderCombo() {
   const c = S.F.combo, L = ch.streakLost;
   // a broken streak on its way back: a glowing badge, a dot per perfect line (the newest pops, the next blinks)
-  const got = Math.min(c, REGAIN), popped = got > (S.F.regainShown || 0);
+  const got = Math.min(ch.regainGot || 0, REGAIN), popped = got > (S.F.regainShown || 0);
   S.F.regainShown = L ? got : 0;
   const dots = Array.from({ length: REGAIN }, (_, i) => `<i class="rdot${i < got ? " on" : i === got ? " next" : ""}${popped && i === got - 1 ? " pop" : ""}"></i>`).join("");
   const back = L ? ` <span class="regain" title="Fallaste con una racha de ${L}. ${REGAIN} aciertos seguidos la recuperan (más esos ${REGAIN}); otro fallo y se pierde."><span class="rlabel">Recupera tu racha de <b>${L}</b></span><span class="rdots">${dots}</span><b class="rcount">${got}/${REGAIN}</b></span>` : "";
@@ -3670,12 +3707,27 @@ function renderCombo() {
   el.innerHTML += c ? `Racha <b>×${(1 + 0.1 * Math.min(c, 10)).toFixed(1)}</b> <span class="dim">(${c})</span>${next ? ` <span class="luck" title="Los dados de la racha: la próxima frase perfecta tira un número del 1 al 100 y gana un premio con ${next === 1 ? "un 1" : `1 a ${next}`}, un ${next}% de probabilidad (dado de premio +${E.prizeBonus(c + 1)}).">${dieIco()} ${next}%</span>` : ""}` : "";
   el.innerHTML += earBadge();
 }
-// the ear streak: perfect lines in a row heard only once (no replay, no slow play, no hint)
+// the ear streak: perfect lines in a row heard only once (no replay, no slow play, no hint);
+// and after it, the subjunctive streak
 function earBadge() {
   const e = S.F.ear || 0;
-  if (!e) return "";
+  if (!e) return subjBadge();
   const next = E.diceChance(e + 1);
-  return ` <span class="earstreak" title="Racha de oído: frases perfectas seguidas escuchándolas una sola vez (sin repetir, sin cámara lenta, sin pistas). Desde ${E.DICE_FROM} tira sus propios dados${next ? `: la próxima gana con ${next === 1 ? "un 1" : `1 a ${next}`}, un ${next}% (dado de premio +${E.prizeBonus(e + 1)})` : ""}.">Oído <b>${e}</b>${next ? ` ${dieIco("oido")} ${next}%` : ""}</span>`;
+  return ` <span class="earstreak" title="Racha de oído: frases perfectas seguidas escuchándolas una sola vez (sin repetir, sin cámara lenta, sin pistas). Desde ${E.DICE_FROM} tira sus propios dados${next ? `: la próxima gana con ${next === 1 ? "un 1" : `1 a ${next}`}, un ${next}% (dado de premio +${E.prizeBonus(e + 1)})` : ""}.">Oído <b>${e}</b>${next ? ` ${dieIco("oido")} ${next}%` : ""}</span>${subjBadge()}`;
+}
+// the subjunctive verbs an answer tested, as scored words ({ i, w, ok }); a tag whose word no longer
+// matches the line (it was edited since tagging) is dropped
+function subjTested(F, r) {
+  if (F.ex?.card || F.mode === "recall" || F.mode === "subj" || F.si == null || !S.T?.subj?.[F.si] || !r.words) return [];
+  const seg = S.T.segments[F.si], tags = S.T.subj[F.si], said = S.T.subjWords?.[F.si] || [];
+  const a = F.ex.a || 0, set = new Set(tags.filter((wi, k) => seg.words[wi] && (!said[k] || seg.words[wi].w === said[k])).map((wi) => wi - a));
+  return r.words.filter((x) => set.has(x.i) && !x.name);
+}
+function subjBadge() {
+  const n = ch.subjStreak || 0;
+  if (!n) return "";
+  const next = E.subjDiceChance(n + 1);
+  return ` <span class="subjstreak" title="Racha de subjuntivo: verbos en subjuntivo de las frases del episodio, escritos bien (con su tilde) uno tras otro. Cada uno tira sus propios dados, los violetas: el próximo gana con 1 a ${next}, un ${next}% (dado de premio +${E.prizeBonus(n + 1)}). Uno mal escrito la acaba; las frases sin subjuntivo no la tocan.">Subjuntivo <b>${n}</b>${next ? ` ${dieIco("subj")} ${next}%` : ""}</span>`;
 }
 // Element badges on monsters: what half of their hits are made of, and which resistance helps.
 const ELEMENTS = {
@@ -3836,7 +3888,7 @@ function hitBanner(stage, me, tEl, hit, combo) {
       ${combo >= 2 ? `<span class="hb-streak">${combo} seguidas</span>` : ""}
       ${typeChips(hit.landed || hit.parts, "out", hit.notes, shown)}
       ${sub ? `<span class="hb-sub">${sub}</span>` : ""}
-      ${ch.streakLost ? `<span class="hb-regain">Recuperando ${ch.streakLost} · ${Math.min(combo, REGAIN)}/${REGAIN}</span>` : S.F?.regainedAt && Date.now() - S.F.regainedAt < 1500 ? `<span class="hb-regain done">¡Racha recuperada!</span>` : ""}</div>`;
+      ${ch.streakLost ? `<span class="hb-regain">Recuperando ${ch.streakLost} · ${Math.min(ch.regainGot || 0, REGAIN)}/${REGAIN}</span>` : S.F?.regainedAt && Date.now() - S.F.regainedAt < 1500 ? `<span class="hb-regain done">¡Racha recuperada!</span>` : ""}</div>`;
   }
   stage.querySelectorAll(".hbwrap.out").forEach((n) => n.remove());
   const n = h(`<div class="hbwrap out">${html}</div>`);
@@ -3936,7 +3988,7 @@ function nextExercise() {
   if (F.boss?.tangle > 0) F.boss.tangle--;
   F.plays = 0; F.slows = 0; F.paid = 0; F.paidCount = 0; F.freeListening = false; F.hinted = false; F.checked = false; F.explanation = "";
   // how things stood before this line, in case it gets flagged as not matching the audio
-  F.before = { life: ch.life, mana: ch.mana, combo: F.combo, ear: F.ear || 0, streakLost: ch.streakLost || 0, lines: ch.stats.lines, today: ch.days?.[dayKey()] ?? 0, perfect: ch.stats.perfect, boss: F.boss ? JSON.parse(JSON.stringify(F.boss)) : null };
+  F.before = { life: ch.life, mana: ch.mana, combo: F.combo, ear: F.ear || 0, subjStreak: ch.subjStreak || 0, streakLost: ch.streakLost || 0, regainGot: ch.regainGot || 0, lines: ch.stats.lines, today: ch.days?.[dayKey()] ?? 0, perfect: ch.stats.perfect, boss: F.boss ? JSON.parse(JSON.stringify(F.boss)) : null };
   save();
   setupExercise(false);
   logShown();
@@ -4191,7 +4243,7 @@ function resolveAttack(r, acc, perfectFirst) {
   if (F.review) F.masteredNow = 0;
   else { notePlaceKind(); masteryUpdate(wrote, words, D); trackWords(r); if (F.masteredNow) zoneRewards(S.zone); }
   const caught = []; // (runes caught by ear used to rise over you here)
-  if (acc >= 1 && ch.streakLost) sfx.regain(F.combo + 1); else if (acc >= 1) sfx.correct(F.combo, perfectFirst); else if (acc >= 0.8) sfx.partial();
+  if (acc >= 1 && ch.streakLost) sfx.regain((ch.regainGot || 0) + 1); else if (acc >= 1) sfx.correct(F.combo, perfectFirst); else if (acc >= 0.8) sfx.partial();
   const said = new Set((r.words || []).map((x) => norm(x.w))), right = new Set((r.words || []).filter((x) => x.ok).map((x) => norm(x.w)));
   // masked weak spots show their name once their line has been answered
   for (const m of F.monsters) if (m.mask && ((m.weak && said.has(m.weak)) || (m.leechCard && F.ex.card?.note === m.leechCard))) {
@@ -4306,17 +4358,19 @@ function resolveAttack(r, acc, perfectFirst) {
   if (acc >= 1) {
     F.combo++;
     const L = ch.streakLost;
-    if (L && F.combo >= REGAIN) {
-      F.combo = L + F.combo; ch.streakLost = 0; F.regainedAt = Date.now();
+    // the way back counts only perfect lines since the miss, not the streak a fight starts with (comboStart)
+    if (L) ch.regainGot = (ch.regainGot || 0) + 1;
+    if (L && ch.regainGot >= REGAIN) {
+      F.combo = L + F.combo; ch.streakLost = 0; ch.regainGot = 0; F.regainedAt = Date.now();
       setTimeout(() => { if (S.F === F) renderCombo(); }, 2600);
       addLog(`<b>¡Recuperas tu racha!</b> ${REGAIN} seguidas: vuelves a <b>${F.combo}</b>.`, "good");
-    } else if (L) addLog(`Recuperando tu racha de ${L}: <b>${F.combo}/${REGAIN}</b>.`, "good");
+    } else if (L) addLog(`Recuperando tu racha de ${L}: <b>${ch.regainGot}/${REGAIN}</b>.`, "good");
   } else if (!(st.comboKeep && acc >= 0.85)) {
     if (ch.streakLost) addLog(`Se pierde tu racha de ${ch.streakLost}.`, "bad");
     // only a streak worth getting back waits: 10 or more (REGAIN_FROM)
     const keep = F.combo >= REGAIN_FROM ? F.combo : 0;
     if (F.combo >= 3) { addLog(`Se rompe tu racha de ${F.combo}.${keep ? ` <b>${REGAIN} seguidas</b> la recuperan.` : ""}`, "bad"); hit.broke = F.combo; }
-    ch.streakLost = keep; F.combo = 0;
+    ch.streakLost = keep; ch.regainGot = 0; F.combo = 0;
   }
   ch.stats.bestCombo = Math.max(ch.stats.bestCombo, F.combo);
   ch.streak = F.combo; // the streak goes on into the next group, until you miss or fall
@@ -4336,6 +4390,24 @@ function resolveAttack(r, acc, perfectFirst) {
     }
     ch.earStreak = F.ear;
   }
+  // the subjunctive streak: the subjunctive verbs of the episode's line (transcript `subj`, scripts/find_subj.mjs)
+  // that this answer tested (every word in dictation, the gaps in a gap line): all right, it grows by one each
+  // and rolls its dice; one wrong (accent included) ends it. Lines without one leave it alone.
+  let subjDice = null;
+  const sw = subjTested(F, r);
+  if (sw.length) {
+    const bad = sw.filter((x) => !x.ok);
+    if (!bad.length) {
+      ch.subjStreak = (ch.subjStreak || 0) + sw.length;
+      ch.stats.bestSubj = Math.max(ch.stats.bestSubj || 0, ch.subjStreak);
+      addLog(`Subjuntivo: <b translate="no">${sw.map((x) => esc(x.w.replace(/[^\p{L}]/gu, ""))).join(", ")}</b>. Racha de subjuntivo: <b>${ch.subjStreak}</b>.`, "good");
+      subjDice = streakDice(F, "subj");
+    } else {
+      addLog(`Fallas el subjuntivo <b translate="no">${bad.map((x) => esc(x.w.replace(/[^\p{L}]/gu, ""))).join(", ")}</b>${ch.subjStreak ? `: se acaba tu racha de subjuntivo de ${ch.subjStreak}` : ""}.`, "bad");
+      ch.subjStreak = 0;
+    }
+  }
+
   if (F.combo === E.DICE_FROM && acc >= 1) addLog(`<b>¡Racha de ${E.DICE_FROM}!</b> Desde ahora cada frase perfecta tira los dados: sale un número del 1 al 100, y si es igual o menor que tu probabilidad de premio, ganas algo. Ahora es un ${E.diceChance(E.DICE_FROM)}% (solo gana un 1); sube 1 punto cada 2 frases perfectas, hasta un 15%, y con la racha mejora también el premio.`, "good");
 
   // their turn
@@ -4426,7 +4498,7 @@ function resolveAttack(r, acc, perfectFirst) {
     return round.then(() => { if (S.F === F) die(r, acc); });
   }
   F.goodLoot = 1; F.freshLoot = 1;
-  for (const [d, ms] of [[dice, 700], [earDice, dice ? 1000 : 700]]) {
+  for (const [d, ms] of [[dice, 700], [earDice, dice ? 1000 : 700], [subjDice, dice || earDice ? 1000 : 700]]) {
     if (!d) continue;
     d.phase = "due"; diceGate.add(d);
     d.showT = setTimeout(() => { if (S.F === F) showDice(d); else diceGate.delete(d); }, FX.reduced() ? 0 : ms);
@@ -5061,7 +5133,8 @@ async function flagCurrent() {
   ch.mana = Math.min(st.maxMana, Math.max(ch.mana, b.mana));
   F.combo = Math.max(F.combo, b.combo); ch.streak = F.combo;
   F.ear = Math.max(F.ear || 0, b.ear || 0); ch.earStreak = F.ear;
-  if (b.combo >= F.combo) ch.streakLost = b.streakLost; // a flagged line didn't break anything
+  ch.subjStreak = Math.max(ch.subjStreak || 0, b.subjStreak || 0);
+  if (b.combo >= F.combo) { ch.streakLost = b.streakLost; ch.regainGot = b.regainGot || 0; } // a flagged line didn't break anything
   ch.stats.lines = b.lines; ch.stats.perfect = b.perfect;
   if (b.today != null && ch.days) ch.days[dayKey()] = b.today;
   if (b.boss && F.boss) {
@@ -5254,10 +5327,6 @@ const pickingAll = () => [...PICKUP_KEYS].every((k) => ch.pickup?.[k] !== false)
 
 // Background animations (fog, rain, embers, glows that loop forever) can be turned off: the CPU and GPU
 // rest. One-off effects (hits, dice, celebrations) still play. A setting of this device, like the sound.
-// The level sets drop at (Opciones; per character): the 40 levels below it and itself. Never above the
-// character's level; unset (0) follows each item's own level.
-const setLevel = () => (ch?.setLevel > 0 ? Math.min(ch.setLevel, ch.level) : 0);
-Object.defineProperty(E.opts, "setLevel", { get: setLevel });
 const calmOn = () => localStorage.getItem("rpgCalm") === "1";
 const applyCalm = () => document.body.classList.toggle("calm", calmOn());
 applyCalm();
@@ -5293,9 +5362,6 @@ function openOptions() {
     <h4>Índice de oído</h4>
     <label class="pickopt"><input type="checkbox" id="optRateTag" ${ch.rateTag ? "checked" : ""}><span>Marcar las frases nuevas como fáciles o difíciles</span></label>
     <p class="dim">Antes de responder una frase que nunca has oído, una etiqueta dice cuánto se espera que aciertes: fácil, media, difícil o brutal. No muestra ninguna palabra.</p>
-    <h4>Conjuntos que caen</h4>
-    <label class="pickopt spanopt">Conjuntos de nivel <input type="number" id="optSetLvl" min="1" max="${ch.level}" step="1" value="${setLevel() || ""}" placeholder="—" inputmode="numeric"> y hasta ${E.SET_SPAN} niveles por debajo</label>
-    <p class="dim">Con 300, caen conjuntos de entre el nivel 260 y el 300, estés donde estés. No puede pasar de tu nivel (${ch.level}). En blanco, cada objeto trae conjuntos de cerca de su propio nivel.</p>
     <h4>Qué recoge el botón de recoger</h4>
     <p class="dim">Al acabar un combate, el botón principal recoge solo lo que marques aquí; lo demás se queda en el suelo, y siempre puedes recogerlo a mano con un clic.</p>
     ${PICKUP.map((g) => `<fieldset class="pickgroup"><legend>${g.title}${g.hint ? ` <span class="dim">· ${g.hint}</span>` : ""}</legend>${g.keys.map(box).join("")}</fieldset>`).join("")}
@@ -5308,12 +5374,6 @@ function openOptions() {
   d.querySelectorAll("[data-lang]").forEach((b) => (b.onclick = () => { if (b.dataset.lang !== lang()) setLang(b.dataset.lang); }));
   d.querySelector("#optRateTag").onchange = (e) => { ch.rateTag = e.target.checked; save(); if (S.F) rateTag(S.F.checked ? null : S.F.rate, $("#playBtn")?.closest(".excontrols")); };
   d.querySelector("#optAnim").onchange = (e) => { localStorage.setItem("rpgCalm", e.target.checked ? "0" : "1"); applyCalm(); };
-  d.querySelector("#optSetLvl").onchange = (e) => {
-    const n = Math.round(Number(e.target.value));
-    ch.setLevel = e.target.value.trim() && n > 0 ? Math.min(n, ch.level) : 0;
-    e.target.value = ch.setLevel || "";
-    save();
-  };
   const sync = () => { save(); renderGround(); };
   d.querySelectorAll("[data-pick]").forEach((c) => (c.onchange = () => {
     ch.pickup ||= {};
@@ -5383,7 +5443,7 @@ function pickUp(id, quiet) {
 
 function die(r, acc) {
   logFightEnd("died");
-  ch.streak = 0; ch.streakLost = 0; ch.earStreak = 0;
+  ch.streak = 0; ch.streakLost = 0; ch.regainGot = 0; ch.earStreak = 0; ch.subjStreak = 0;
   stopAll();
   // keep the phrase that finished you off, to look at on the death screen
   const F = S.F;

@@ -322,6 +322,35 @@ export const sfx = {
       if (k >= 3) { noise(end, 0.9, 0.3, 6000, 0.6); run([12, 16, 19, 24, 28, 31, 36], base, 0.06, 0.4, 0.2, "triangle", end + 0.5); tone("sine", base * 8, end + 0.95, 1.6, 0.12); }
     } finally { bus = null; }
   },
+  // the dice's second prize, a piece of an old set: unlike any other prize, something old dug up. A lid
+  // creaking open, a deep gong with its out-of-tune partials, then a harp arpeggio in a minor mode, up and
+  // back down, with a shimmer over it. Rarer tiers (ancestral, legendary, mythic) add an octave of harp,
+  // and mythic a low swell under the gong
+  secondPrize(rarity) {
+    const k = { ancestral: 1, legendario: 2, mitico: 3 }[rarity] || 0;
+    const c = ac();
+    if (!c) return;
+    const g = c.createGain(), lim = c.createDynamicsCompressor();
+    g.gain.value = 0.9 + k * 0.25;
+    lim.threshold.value = -6; lim.knee.value = 4; lim.ratio.value = 12; lim.attack.value = 0.003; lim.release.value = 0.25;
+    g.connect(lim).connect(master);
+    bus = g;
+    try {
+      voice("sawtooth", 70, 120, 0, 0.35, 0.08, { band: 600, q: 6, vib: 12, vibHz: 18, attack: 0.03 }); // the creak
+      noise(0.02, 0.3, 0.08, 400, 3);
+      const gong = 146.8; // D3
+      [[1, 0.32, 2.4], [2.39, 0.12, 1.6], [3.94, 0.07, 1.1], [5.4, 0.04, 0.8]].forEach(([m, v, len]) => tone("sine", gong * m, 0.3, len + k * 0.3, v, { attack: 0.01 }));
+      noise(0.3, 0.08, 0.25, 700, 1.5);
+      // D dorian: D F G A C D, up, then back down a step and resolving
+      const up = [0, 3, 5, 7, 10, 12, 15, 17, 19, 22, 24].slice(0, 6 + k * 2);
+      const steps = [...up, up[up.length - 2], up[up.length - 1] - 5, up[up.length - 1]];
+      steps.forEach((st, i) => { const f = 293.7 * Math.pow(2, st / 12); tone("triangle", f, 0.45 + i * 0.07, 0.7, 0.2); tone("sine", f * 2, 0.45 + i * 0.07, 0.4, 0.05); });
+      const end = 0.45 + steps.length * 0.07;
+      noise(0.5, end, 0.07, 7000, 2); // the shimmer
+      [0, 7, 12].forEach((n) => tone("sine", 587.3 * Math.pow(2, n / 12), end, 1.4 + k * 0.3, 0.1, { attack: 0.05 }));
+      if (k >= 3) rumble(0.3, 1.8, 0.6, 90, 35);
+    } finally { bus = null; }
+  },
   coin() { tone("square", 1318, 0, 0.06, 0.12); tone("square", 1760, 0.05, 0.12, 0.12); },
 };
 

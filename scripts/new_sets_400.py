@@ -284,7 +284,7 @@ def write(SETS, lo, hi, comment, tiers_old):
             pieces.append(f'{{name: "{pname}", base: "{base}", props: {obj(props)}}}')
         e, res = ELEM[elem]
         lv = LISTEN[listen]
-        cs = min(13, 9 + (L - 200) // 50)
+        cs = 2  # comboStart is held to 2 (2026-11-29); it was min(13, 9 + (L - 200) // 50)
         last = {"nearExact": True, "comboKeep": True, "allStats": r10(0.3 * L * m), "xp": min(45, 33 + (L - 200) // 18)}
         if tier == "mitico":
             last["mf"] = r10(0.6 * L)

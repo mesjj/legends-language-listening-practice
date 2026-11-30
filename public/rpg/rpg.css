@@ -328,7 +328,11 @@ main { max-width: 960px; margin: 0 auto; padding: 22px 20px; }
 .item.r-magic { background: #161a2e; } .item.r-rare { background: #2a2512; } .item.r-set { background: #12291a; } .item.r-unique { background: #2c2012; }
 .item.r-unique, .item.r-set { box-shadow: inset 0 0 10px rgba(255,255,255,.08); }
 .sock { position: absolute; right: 2px; bottom: 1px; font-size: 10px; color: var(--dim); }
-.noreq { position: absolute; inset: 0; background: rgba(160,20,20,.28); border-radius: 3px; }
+.noreq { position: absolute; inset: 0; border-radius: 3px; pointer-events: none;
+  /* the item's own background shows through: thin red stripes, each edged in dark grey, across it */
+  background: repeating-linear-gradient(135deg, transparent 0 7px, #2a2a2e 7px 8px, rgba(220, 50, 50, .85) 8px 10px, #2a2a2e 10px 11px, transparent 11px 18px); }
+.noreq b { position: absolute; left: 2px; top: 2px; font: 700 10px/1 system-ui, sans-serif; color: #f2ede4; background: rgba(0,0,0,.8); border: 1px solid #8a8580; border-radius: 3px; padding: 2px 3px; letter-spacing: .02em; white-space: nowrap; }
+@media (max-width: 700px) { .noreq b { font-size: 8px; padding: 1px 2px; left: 1px; top: 1px; letter-spacing: 0; } }
 
 /* ---------- tooltip & menu ---------- */
 .tip {
@@ -842,8 +846,11 @@ button.cast.rec { background: #3a1f2a; border-color: var(--miss); color: #ffd9d6
 
 /* the three rarities above unique */
 :root { --r-ancestral: #e0679e; --r-legendario: #ff5a4a; --r-mitico: #6fe6ff; }
-.item.r-ancestral { background: #2e1422; } .item.r-legendario { background: #301311; } .item.r-mitico { background: #0f2a30; }
+/* ancestral: a rose-magenta glow from the middle; legendario: embers rising from the bottom (2026-11-29: they were near-identical dark reds) */
+.item.r-ancestral { background: radial-gradient(ellipse at 50% 40%, #6a2353, #33102a 60%, #1f0a1a); } .item.r-legendario { background: linear-gradient(to top, #8a2410, #461007 45%, #1e0805); } .item.r-mitico { background: #0f2a30; }
 .item.r-ancestral, .item.r-legendario, .item.r-mitico { box-shadow: inset 0 0 12px rgba(255,255,255,.12), 0 0 6px currentColor; }
+.item.r-ancestral { box-shadow: inset 0 0 0 1px rgba(224, 103, 158, .55), inset 0 0 14px rgba(255, 170, 215, .18), 0 0 6px currentColor; }
+.item.r-legendario { box-shadow: inset 0 0 0 1px rgba(255, 110, 70, .6), inset 0 -10px 14px -6px rgba(255, 140, 60, .35), 0 0 6px currentColor; }
 .drop.r-ancestral, .drop.r-legendario, .drop.r-mitico { box-shadow: 0 0 16px currentColor; }
 .toast.r-ancestral { color: var(--r-ancestral); border-color: var(--r-ancestral); font: 500 21px var(--serif); }
 .toast.r-legendario { color: var(--r-legendario); border-color: var(--r-legendario); font: 500 22px var(--serif); }
@@ -1262,7 +1269,6 @@ button.danger:hover:not([disabled]) { background: #4a1d14; }
 .ground .drop .skiptag { font-size: 12px; font-style: normal; font-weight: 400; color: #b8b2a6; border: 1px solid #5a5248; border-radius: 4px; padding: 0 5px; margin-left: 4px; white-space: nowrap; }
 .ground .drop.unwanted:hover, .ground .drop.unwanted:focus-visible { opacity: 1; }
 .pickgroup.rules { flex-direction: column; }
-.spanopt input { width: 64px; height: 30px; padding: 0 6px; font: inherit; text-align: center; color: #f0e2c0; background: #1a140e; border: 1px solid var(--edge); border-radius: 6px; }
 .pickrule { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 14px; }
 .pickhint { margin: 2px 0 0; font-size: .9em; }
 
@@ -1553,6 +1559,7 @@ button.danger:hover:not([disabled]) { background: #4a1d14; }
 .dice-got { margin: 8px auto 0; max-width: min(92vw, 420px); font-size: clamp(15px, 3.6vw, 19px); color: var(--c); background: rgba(0, 0, 0, .55);
   border: 1px solid var(--c); animation: win-pop .45s cubic-bezier(.2, 1.8, .4, 1) both; }
 .dice-got small { display: block; font-size: .7em; color: #c8bea8; }
+.dice-got2 { margin-top: 6px; animation-delay: .35s; } .dice-got .dice-2nd { color: #8fd18a; letter-spacing: .03em; text-transform: uppercase; font-size: .58em; }
 .dice-banner { position: absolute; top: -34px; left: 50%; transform: translateX(-50%); white-space: nowrap;
   font: 900 clamp(34px, 9vw, 64px)/1 var(--serif); color: #ffe68a; letter-spacing: .03em;
   text-shadow: 0 3px 0 #7a3a00, 0 6px 0 #3a1800, 0 0 24px #ffb020; animation: banner .5s cubic-bezier(.2, 1.8, .4, 1), banner-glow .3s steps(2) infinite .5s; }
@@ -1631,6 +1638,16 @@ button.danger:hover:not([disabled]) { background: #4a1d14; }
 .dicebox.ear .dice-kind { color: #a9cdff; }
 .fighthead .combo .earstreak { margin-left: 10px; color: #a9cdff; cursor: help; white-space: nowrap; }
 .fighthead .combo .earstreak b { color: #e4efff; }
+/* the subjunctive streak's dice: violet, the prize die in lilac */
+.die-ico.subj { background-color: #a86be8; box-shadow: inset 0 0 0 1px #4b2179; }
+.dicebox.subj { border-color: #c9a0ff; background: radial-gradient(ellipse at 50% 0%, #3a1c5c, #140822 70%); box-shadow: 0 0 0 4px #2a1145, 0 0 40px rgba(190, 130, 255, .35), 0 20px 60px rgba(0,0,0,.7); }
+.dicebox.subj .dice-bulbs { border-color: #ead9ff; filter: drop-shadow(0 0 4px #b98aff); }
+.dicebox.subj.win { box-shadow: 0 0 0 4px #2a1145, 0 0 70px rgba(190, 130, 255, .7), 0 20px 60px rgba(0,0,0,.7); }
+.dicebox.subj .die { color: #fbf5ff; background: linear-gradient(145deg, #b78af0, #5b2a99); box-shadow: inset 0 -8px 0 rgba(0,0,0,.3), inset 0 6px 0 rgba(255,255,255,.25), 0 10px 22px rgba(0,0,0,.5); }
+.dicebox.subj .die.d20 { color: #2c1048; background: linear-gradient(145deg, #f7f0ff, #c3a3ec); }
+.dicebox.subj .dice-bonus, .dicebox.subj .dice-res .dice-total, .dicebox.subj .dice-kind { color: #d6b8ff; }
+.fighthead .combo .subjstreak { margin-left: 10px; color: #d6b8ff; cursor: help; white-space: nowrap; }
+.fighthead .combo .subjstreak b { color: #f3e9ff; }
 
 /* the high bands' material, in an item's subtitle (data.js BANDS) */
 .tsub .band { color: #e8d9a8; border-bottom: 1px dotted rgba(232, 217, 168, .5); cursor: help; }
@@ -1980,3 +1997,6 @@ body.calm *, body.calm *::before, body.calm *::after { animation-iteration-count
 .playbars .base { stroke: var(--edge); }
 .playbars text { font: 10px var(--sans); fill: var(--dim); text-anchor: middle; font-variant-numeric: tabular-nums; }
 .playbars text.pv { fill: var(--text); font-weight: 600; } .playbars text.end { text-anchor: end; }
+
+/* rings and necklaces: their stats by item level (E.jewelImplicit) */
+.jewelimp { color: #e9c46a; }
