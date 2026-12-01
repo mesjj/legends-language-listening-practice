@@ -135,6 +135,15 @@ function capComboStart() {
   }
   if (n) save();
 }
+// Once (2026-12-01, when tiers past mayor came in): the life and mana potions you carry become the
+// best tier for your level, since before then nothing better than mayor could be had.
+function upgradePotions() {
+  if (!ch || ch.potionTiersV >= 1) return;
+  const t = E.potionTier(ch.level);
+  for (const p of [...(ch.belt || []), ...ch.inv, ...(ch.stash || [])]) if (p?.kind === "potion" && p.potion !== "rejuv" && (p.tier || 0) < t) p.tier = t;
+  ch.potionTiersV = 1;
+  save();
+}
 function dropRunes() {
   if (!ch) return;
   const all = () => [...Object.values(ch.equip || {}), ...ch.inv, ...(ch.stash || [])].filter(Boolean);
@@ -1035,7 +1044,7 @@ function itemActions(id) {
   if (where === "inv" && inTown) A.push(["Guardar en el alijo", () => move(it.id, ch.stash, STASH_SIZE, "El alijo está lleno")]);
   if (where === "stash") A.push(["Sacar al inventario", () => move(it.id, ch.inv, INV_SIZE, "El inventario está lleno")]);
   if (where === "belt") A.push(["Al inventario", () => move(it.id, ch.inv, INV_SIZE, "El inventario está lleno")]);
-  if (inTown && where !== "belt" && it.kind !== "relic") A.push([`Vender (${E.itemValue(it)} de oro)`, () => sell(it.id)]);
+  if (inTown && where !== "belt" && sellable(it)) A.push([`Vender (${E.itemValue(it)} de oro)`, () => sell(it.id)]);
   // throwing away is for good, so it asks once more
   if (!inTown && where === "inv") A.push(["Tirar…", () => setTimeout(() => openMenu(document.querySelector(`[data-id="${it.id}"]`) || $("#invPanel"), [
     [`Sí, tirar ${E.itemName(it)} para siempre`, () => { remove(it.id); save(); renderPanels(); toast(`Tiraste ${E.itemName(it)}`); }],
@@ -1236,8 +1245,12 @@ function sortList(list) {
   list.sort(sortCompare);
   save(); if (S.view === "town") renderTown(); renderPanels();
 }
+// the transformer and the rainbow items aren't for sale
+const sellable = (it) => it && it.kind !== "relic" && it.rarity !== "tunjo";
 function sell(id) {
-  if (findItem(id)?.it.kind === "relic") return toast("El transformador no se vende");
+  const f = findItem(id);
+  if (f?.it.kind === "relic") return toast("El transformador no se vende");
+  if (f?.it.rarity === "tunjo") return toast("Los objetos del arcoíris no se venden");
   const it = remove(id);
   ch.gold += E.itemValue(it);
   // the last few sales can be bought back at the same price, in case of a slip
@@ -1339,7 +1352,7 @@ function listActions(it, tab, slot) {
   if (it.unid && tab !== "equip") A.push(`<button data-la="identify">Identificar</button>`);
   if (town && tab === "inv") A.push(`<button data-la="tostash">Al alijo</button>`);
   if (town && tab === "stash") A.push(`<button data-la="toinv">A la bolsa</button>`);
-  if (town && tab !== "equip" && it.kind !== "relic") A.push(`<button data-la="sell" class="sellbtn">Vender <b>${E.itemValue(it)}</b></button>`);
+  if (town && tab !== "equip" && sellable(it)) A.push(`<button data-la="sell" class="sellbtn">Vender <b>${E.itemValue(it)}</b></button>`);
   // only from the bag; it's for good, so the first click asks
   if (tab === "inv") A.push(`<button data-la="toss" class="tossbtn">Tirar</button>`);
   return A.join("");
@@ -2077,17 +2090,17 @@ function townScene(tab) {
   return `<div class="townscene" style="background-image:url('${new URL(`rpg/scenes/v-${tab}.png`, location.href).href}')" aria-hidden="true">${fx}${tab === "camisetas" ? hungShirts() : ""}</div>`;
 }
 function renderTown() {
-  dropRunes(); capComboStart(); necklacesToShirts(); attuneTunjo();
+  dropRunes(); capComboStart(); upgradePotions(); necklacesToShirts(); attuneTunjo();
   const st = stats();
   ch.life = st.maxLife; ch.mana = st.maxMana; // rest in town
   S.townTab = S.townTab === "collares" ? "camisetas" : S.townTab === "gamble" || S.townTab === "coleccion" ? "merchant" : S.townTab || "merchant"; // (Apuestas and Colección are gone)
-  const tierNow = ch.level >= 24 ? 2 : ch.level >= 10 ? 1 : 0;
+  const tierNow = E.potionTier(ch.level);
   const tabs = [["merchant", "Mercader"], ["casetes", "Tunjos"], ["sell", "Vender"], ["stash", "Alijo"], ["alembic", "Alambique"], ["camisetas", "Camisetas"], ["monton", "Montón"], ["establo", "Establo"]];
   let body = "";
   if (S.townTab === "merchant") {
     body = `<p class="dim">Pociones para el camino. Para vender, la pestaña Vender.</p><div class="shop">` +
       ["life", "mana", "rejuv"].map((type) => {
-        const P = POTIONS[type], tier = type === "rejuv" ? 0 : tierNow, price = P.price[tier];
+        const P = POTIONS[type], tier = tierNow, price = P.price[tier];
         const tmp = E.makePotion(type, tier);
         return `<div class="ware">${itemIco(tmp)}<div><b>${esc(E.itemName(tmp))}</b><span class="dim">${price} de oro</span></div><button data-buy="${type}" ${ch.gold < price ? "disabled" : ""}>Comprar</button></div>`;
       }).join("") + `</div><button id="fillBelt">Llenar el cinturón</button>${touch() ? "" : keysCard()}`;
@@ -2142,7 +2155,6 @@ function renderTown() {
   $("#moundGo")?.addEventListener("click", transformMound);
   screen.querySelectorAll("[data-throw]").forEach((b) => (b.onclick = () => throwGems(b.dataset.throw, b.dataset.all ? Infinity : 1)));
   $("#buyTunjo")?.addEventListener("click", buyTunjo);
-  screen.querySelectorAll("[data-tback]").forEach((b) => (b.onclick = () => tunjoBack(b.dataset.tback)));
   $("#sortStash")?.addEventListener("click", sortStash);
   $("#idAll")?.addEventListener("click", () => { const n = nextUnid(); if (n) identify(n.id, true); });
   $("#stashList")?.addEventListener("click", () => openItemList("stash"));
@@ -2182,7 +2194,7 @@ function renderTown() {
   });
 }
 function buyPotion(type, quiet) {
-  const tier = type === "rejuv" ? 0 : ch.level >= 24 ? 2 : ch.level >= 10 ? 1 : 0;
+  const tier = E.potionTier(ch.level);
   const price = POTIONS[type].price[tier];
   if (ch.gold < price) { if (!quiet) toast("No te alcanza el oro"); return false; }
   const p = E.makePotion(type, tier);
@@ -2305,7 +2317,7 @@ function continuePlace() {
   enterZone(P.zone, P.mode || undefined, z.endless ? L.depth : undefined);
 }
 function renderMap() {
-  useEpisodeZones(); migrateModes(); identifyOld(); dropRunes(); capComboStart(); necklacesToShirts(); attuneTunjo();
+  useEpisodeZones(); migrateModes(); identifyOld(); dropRunes(); capComboStart(); upgradePotions(); necklacesToShirts(); attuneTunjo();
   seedRating(); loadWordfreq();
   // prizes for zones finished before there were prizes (or when the bag was full)
   if (S.T) for (const z of ZONES) zoneRewards(z);
@@ -6109,9 +6121,8 @@ function tunjoLine() {
   const long = S.lines.filter((si) => seg(si).words.length >= 6);
   return E.pick(ok.length ? ok : long.length ? long : S.lines);
 }
-// what you've won so far, by item id: a copy of each (Recuperar gives it back if it's sold, lost or tossed)
+// what you've won so far, by item id: a copy of each (for the list under the tunjo, and which band each reached)
 const tunjoBook = () => (ch.tunjoBook ||= {});
-const ownsNow = (id) => [...ch.inv, ...ch.stash, ...Object.values(ch.equip)].some((x) => x?.tunjo === id);
 function tunjoPrize() {
   const book = tunjoBook(), band = bandOf(ch.level), left = tunjoLeft();
   // all twelve still growing: one of them again, with other properties, its thirty levels from now (the collection keeps it)
@@ -6164,8 +6175,7 @@ function tunjoPrizes() {
     <div class="tprizes">${TUNJO_ITEMS.map((d) => {
       const it = book[d.id], can = all || left.has(d.id), show = it || { base: d.look, rarity: "tunjo", tunjo: d.id, look: d.look, name: d.name };
       const note = can ? (it?.band ? `puede tocarte (el tuyo dejó de crecer en el ${it.band[1]})` : "puede tocarte") : `ya lo tienes (${it.band[0]}–${it.band[1]})`;
-      const back = it && !ownsNow(d.id) ? `<button class="small" data-tback="${d.id}" title="Lo vendiste, lo tiraste o lo perdiste: te lo devuelve">Recuperar</button>` : "";
-      return `<div class="tprize${can ? " can" : " have"}" title="${esc(d.name)} · ${note}">${itemIco(show)}<b class="${can ? "rainbow" : ""}">${esc(d.name)}</b><span class="dim small">${esc(SLOTS[BASE[d.look].slot])} · ${note}</span>${back}</div>`;
+      return `<div class="tprize${can ? " can" : " have"}" title="${esc(d.name)} · ${note}">${itemIco(show)}<b class="${can ? "rainbow" : ""}">${esc(d.name)}</b><span class="dim small">${esc(SLOTS[BASE[d.look].slot])} · ${note}</span></div>`;
     }).join("")}</div>`;
 }
 // A rainbow item's band: thirty levels from the one you won it at (at 51: 51–80). It grows with you
@@ -6194,15 +6204,6 @@ function attuneTunjo() {
   }
   if (changed) save();
   return changed;
-}
-function tunjoBack(id) {
-  const it = tunjoBook()[id];
-  if (!it || ownsNow(id)) return;
-  const copy = JSON.parse(JSON.stringify(it));
-  copy.id = Math.random().toString(36).slice(2, 10);
-  if (!stow(copy)) return toast("No te cabe: haz sitio en la bolsa o el alijo");
-  toast(`${it.name}, de vuelta contigo`, "r-tunjo", 2500);
-  renderTown();
 }
 
 // ---------- shadowing as spellcasting ----------

@@ -396,5 +396,12 @@
  "media": "medium",
  "difícil": "hard",
  "brutal": "brutal",
- "Lista": "List"
+ "Lista": "List",
+ "suprema": "Supreme",
+ "colosal": "Colossal",
+ "divina": "Divine",
+ "eterna": "Eternal",
+ "primordial": "Primordial",
+ "dominadas con huecos dobles {0}/{1}": "mastered with double gaps {0}/{1}",
+ "dominados con huecos dobles {0}/{1}": "mastered with double gaps {0}/{1}"
 }

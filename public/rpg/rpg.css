@@ -1707,7 +1707,6 @@ button.danger:hover:not([disabled]) { background: #4a1d14; }
 .tprize.can { border: 2px solid transparent; background: linear-gradient(#1b1611, #1b1611) padding-box, var(--rainbow) border-box; }
 .tprize.have { opacity: .45; }
 .tprize .small { margin-top: 4px; }
-.tprize.have:has([data-tback]) { opacity: .8; }
 .idall { display: block; width: 100%; margin: 6px 0 8px; }
 .cls .clspow { display: block; margin-top: 6px; font-size: 13px; }
 .spells .spell.power { margin-right: 6px; }

@@ -22,7 +22,7 @@ globalThis.leyendasI18nMisses = () => [...misses];
 const done = new WeakMap(); // node -> the text we put there
 
 // words that come after the noun in Spanish and before it in English (Poción de vida menor → Minor Life Potion)
-const ADJ = ["superior", "menor", "mayor", "perfecto", "perfecta"];
+const ADJ = ["superior", "menor", "mayor", "perfecto", "perfecta", "suprema", "colosal", "divina", "eterna", "primordial"];
 function compile(dict) {
   exact = new Map(); buckets = new Map(); adjectives = new Set(ADJ);
   const put = (es, en, derived = false) => {

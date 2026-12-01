@@ -1240,11 +1240,15 @@ export const GEMS = {
 
 // ---------- potions ----------
 export const POTIONS = {
-  life:  { name: "Poción de vida", short: "Vida", icon: "health-potion", color: "#d23a3a", heal: [30, 80, 200], price: [25, 75, 200] },
-  mana:  { name: "Poción de maná", short: "Maná", icon: "round-potion", color: "#3a64d2", mana: [25, 60, 150], price: [25, 75, 200] },
-  rejuv: { name: "Poción de rejuvenecimiento", short: "Rejuv.", icon: "standing-potion", color: "#9d4ad6", pct: 0.4, price: [300, 300, 300] },
+  // one tier per row of POTION_TIER_LVL: about a quarter to a third of a typical life (or mana) bar at that level
+  life:  { name: "Poción de vida", short: "Vida", icon: "health-potion", color: "#d23a3a", heal: [30, 80, 200, 350, 550, 800, 1150, 1600, 2200], price: [25, 75, 200, 350, 550, 800, 1100, 1500, 2000] },
+  mana:  { name: "Poción de maná", short: "Maná", icon: "round-potion", color: "#3a64d2", mana: [25, 60, 150, 220, 300, 400, 520, 680, 880], price: [25, 75, 200, 350, 550, 800, 1100, 1500, 2000] },
+  rejuv: { name: "Poción de rejuvenecimiento", short: "Rejuv.", icon: "standing-potion", color: "#9d4ad6", pct: 0.4, price: [300, 300, 300, 450, 700, 1000, 1400, 1900, 2500] }, // heals a share, so its price follows your level too
 };
-export const POTION_TIER_NAMES = ["menor", "", "mayor"];
+export const POTION_TIER_NAMES = ["menor", "", "mayor", "superior", "suprema", "colosal", "divina", "eterna", "primordial"];
+// the level from which each tier drops and the merchant sells it (2026-12-01: tiers past mayor, which
+// healed 200 when a level-120 character has well over 1,000 life)
+export const POTION_TIER_LVL = [1, 10, 24, 45, 70, 100, 135, 175, 220];
 
 // ---------- classes ----------
 export const CLASSES = {

@@ -1,7 +1,7 @@
 // Leyendas: rules. Item generation, character stats, monsters, combat maths, saving.
 import {
   RARITY, PROPS, BASES, BASE, BANDS, PREFIXES, SUFFIXES, RARE_A, RARE_B, UNIQUES, SETS, GEMS, GEM_GRADES,
-  POTIONS, POTION_TIER_NAMES, CLASSES, MONSTERS, BOSSES, MONSTER_MODS, RANDOM_MODS, UNIQUE_MONSTER_NAMES, ZONES,
+  POTIONS, POTION_TIER_NAMES, POTION_TIER_LVL, CLASSES, MONSTERS, BOSSES, MONSTER_MODS, RANDOM_MODS, UNIQUE_MONSTER_NAMES, ZONES,
   DIFFICULTY, EASY_ROSTER, LISTENING_MODS, MONSTER_RES, CRAFT, RUNE, UNIQUE_OWNERS, UNIQUE_TITLES, UNIQUE_FLAVORS, TOP_NAMES, TOP_FLAVORS, TIERS, SPELLS, PETS, MOUNTS, MOUNT_PROPS, POWERS, RUNAS, RUNA, RUNA_TIERS, RUNA_SETS,
 } from "./data.js";
 export { DIFFICULTY };
@@ -228,6 +228,8 @@ export const GEM_CHANCE = { normal: 0.04, minion: 0.02, champion: 0.15, unique: 
 const gemGrade = (lvl) => (lvl >= 28 && chance(0.3) ? 2 : lvl >= 12 && chance(0.5) ? 1 : 0);
 export const perfectWorth = (lvl) => (lvl >= 28 ? 0.3 + 0.35 / 3 + 0.35 / 9 : lvl >= 12 ? 0.5 / 3 + 0.5 / 9 : 1 / 9);
 export const relicChance = (m) => ((GEM_CHANCE[m.tier] || 0) * perfectWorth(m.lvl)) / 100;
+// the best potion tier at a level
+export const potionTier = (lvl) => { let t = 0; while (t + 1 < POTION_TIER_LVL.length && lvl >= POTION_TIER_LVL[t + 1]) t++; return t; };
 export function makePotion(type, tier) {
   return { id: uid(), kind: "potion", potion: type, tier, rarity: "potion" };
 }
@@ -935,7 +937,7 @@ export function lootFor(m, ch, st, D = DIFFICULTY.medio, good = 1, luck = 1) {
   for (let i = 0; i < n; i++) out.push(randomItem(m.lvl, st.mf, bonus, null, D, good, null, luck));
   if (chance(relicChance(m))) out.push(makeRelic());
   if (chance({ normal: 0.12, minion: 0.06, champion: 0.3, unique: 0.5, boss: 1 }[m.tier])) {
-    const tier = m.lvl >= 24 ? 2 : m.lvl >= 10 ? 1 : 0;
+    const tier = potionTier(m.lvl);
     out.push(makePotion(chance(0.08) ? "rejuv" : chance(0.55) ? "life" : "mana", tier));
   }
   if (chance(GEM_CHANCE[m.tier])) {
@@ -984,6 +986,15 @@ export function alembic(items) {
   return alembicRecipe(items) || melt;
 }
 function alembicRecipe(items) {
+  // 1 rainbow item alone: a piece of a coloured set (ancestral, legendary or mythic, a third each) at its level
+  if (items.length === 1 && items[0].rarity === "tunjo") {
+    const lvl = items[0].ilvl, tiers = ["ancestral", "legendario", "mitico"];
+    let tier = pick(tiers), sets = setPool((x) => x.tier === tier, lvl, 4);
+    if (!sets.length) { tier = tiers.find((t) => setPool((x) => x.tier === t, lvl, 4).length); sets = tier ? setPool((x) => x.tier === tier, lvl, 4) : []; }
+    if (!sets.length) return { result: null, text: "Todavía no hay conjuntos de color a tu nivel." };
+    const set = pick(sets), it = topSetPiece(tier, set, pick(set.pieces), lvl);
+    return { result: it, text: `El objeto del arcoíris se vuelve una pieza de ${set.name}.` };
+  }
   // 3 of the same rune: the next one up (not into the last, Chiminigagua: that one only falls)
   const runas = items.filter((i) => i.kind === "runa");
   if (items.length === 3 && runas.length === 3 && runas.every((r) => r.runa === runas[0].runa)) {
@@ -1042,6 +1053,7 @@ function alembicRecipe(items) {
 }
 export const RECIPES = [
   "Un conjunto completo (una pieza de cada, nada más) → la camiseta encantada del conjunto: todas las bonificaciones del conjunto y la mitad de las propiedades de sus piezas (sin su defensa ni su daño; las gemas engastadas se pierden). Se lleva debajo de todo, en un sitio propio; mientras la llevas, se te ve con el conjunto entero (tú eliges qué piezas). Va a tus camisetas, una por conjunto",
+  "1 objeto del arcoíris, solo → una pieza de un conjunto de color, al azar: ancestral, legendario o mítico (uno de cada tres), de su mismo nivel",
   "3 gemas iguales → la gema del grado siguiente",
   "3 runas iguales → la runa siguiente (Ata → Bosa → … ; la última, Chiminigagua, solo cae)",
   "3 gemas perfectas + 1 objeto mágico → objeto raro del mismo tipo",
