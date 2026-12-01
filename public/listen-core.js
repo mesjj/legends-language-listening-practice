@@ -125,7 +125,8 @@ export function playable(seg) {
 
 // Which words to blank in "fill the gaps": ordinary words of 4+ letters, not names.
 // avoid: words to leave out if there are others to pick (a second pass over the same line).
-export function chooseBlanks(segments, si, maxK = 4, avoid = []) {
+// share: at most this share of the line's words (Leyendas' double gaps use half).
+export function chooseBlanks(segments, si, maxK = 4, avoid = [], share = 0.25) {
   const words = segments[si].words;
   const isName = (i) => i > 0 && /^[¿¡«"]?\p{Lu}/u.test(words[i].w) && !/[.?!…]$/.test(words[i - 1].w);
   let cand = words.map((w, i) => i).filter((i) => norm(words[i].w).length >= 4 && !isName(i) && !isSound(words[i].w));
@@ -135,7 +136,7 @@ export function chooseBlanks(segments, si, maxK = 4, avoid = []) {
     const real = words.map((w, i) => i).filter((i) => !isSound(words[i].w));
     cand = (real.length ? real : words.map((w, i) => i)).sort((a, b) => norm(words[b].w).length - norm(words[a].w).length).slice(0, 1);
   }
-  const k = Math.max(1, Math.min(maxK, Math.round(words.length * 0.25), cand.length));
+  const k = Math.max(1, Math.min(maxK, Math.round(words.length * share), cand.length));
   return cand.map((i) => [hash(si * 131 + i), i]).sort((a, b) => a[0] - b[0]).slice(0, k).map((x) => x[1]).sort((a, b) => a - b);
 }
 
