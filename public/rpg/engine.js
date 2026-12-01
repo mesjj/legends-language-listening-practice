@@ -1,7 +1,7 @@
 // Leyendas: rules. Item generation, character stats, monsters, combat maths, saving.
 import {
   RARITY, PROPS, BASES, BASE, BANDS, PREFIXES, SUFFIXES, RARE_A, RARE_B, UNIQUES, SETS, GEMS, GEM_GRADES,
-  POTIONS, POTION_TIER_NAMES, CLASSES, MONSTERS, BOSSES, MONSTER_MODS, RANDOM_MODS, UNIQUE_MONSTER_NAMES, ZONES,
+  POTIONS, POTION_TIER_NAMES, POTION_TIER_LVL, CLASSES, MONSTERS, BOSSES, MONSTER_MODS, RANDOM_MODS, UNIQUE_MONSTER_NAMES, ZONES,
   DIFFICULTY, EASY_ROSTER, LISTENING_MODS, MONSTER_RES, CRAFT, RUNE, UNIQUE_OWNERS, UNIQUE_TITLES, UNIQUE_FLAVORS, TOP_NAMES, TOP_FLAVORS, TIERS, SPELLS, PETS, MOUNTS, MOUNT_PROPS, POWERS, RUNAS, RUNA, RUNA_TIERS, RUNA_SETS,
 } from "./data.js";
 export { DIFFICULTY };
@@ -228,6 +228,8 @@ export const GEM_CHANCE = { normal: 0.04, minion: 0.02, champion: 0.15, unique: 
 const gemGrade = (lvl) => (lvl >= 28 && chance(0.3) ? 2 : lvl >= 12 && chance(0.5) ? 1 : 0);
 export const perfectWorth = (lvl) => (lvl >= 28 ? 0.3 + 0.35 / 3 + 0.35 / 9 : lvl >= 12 ? 0.5 / 3 + 0.5 / 9 : 1 / 9);
 export const relicChance = (m) => ((GEM_CHANCE[m.tier] || 0) * perfectWorth(m.lvl)) / 100;
+// the best potion tier at a level
+export const potionTier = (lvl) => { let t = 0; while (t + 1 < POTION_TIER_LVL.length && lvl >= POTION_TIER_LVL[t + 1]) t++; return t; };
 export function makePotion(type, tier) {
   return { id: uid(), kind: "potion", potion: type, tier, rarity: "potion" };
 }
@@ -436,11 +438,24 @@ export function makeRuna(id) {
 }
 // Runes from monsters: rarely, and which one weighed by tier (RUNA_TIERS.weight), only up to a little above
 // the monster's level. A specific high rune is about one in hundreds of thousands of kills.
+// Magic find raises the middle and high runes the way it raises the top items, with the same diminishing
+// returns (runaMfMul): middle like a unique (cap 250), high like an ancestral (cap 150); at 216, about ×1.9
+// for a high rune. It adds to them, never takes from the common ones: the chance of a rune at all grows by
+// what the boosted tiers add (runaOdds), so common runes drop as often as without it.
 export const RUNA_CHANCE = { normal: 0.004, minion: 0.002, champion: 0.02, unique: 0.05, boss: 0.35 };
-export function pickRuna(lvl) {
-  const pool = RUNAS.filter((r) => r.lvl <= lvl + 5);
-  let t = Math.random() * pool.reduce((a, r) => a + RUNA_TIERS[r.tier].weight, 0);
-  for (const r of pool) if ((t -= RUNA_TIERS[r.tier].weight) <= 0) return r.id;
+const RUNA_MF_CAP = { media: 250, alta: 150 };
+export const runaMfMul = (tier, mf = 0) => { const cap = RUNA_MF_CAP[tier]; return cap && mf > 0 ? 1 + (mf * cap) / (mf + cap) / 100 : 1; };
+const runaPool = (lvl) => RUNAS.filter((r) => r.lvl <= lvl + 5);
+const runaW = (r, mf) => RUNA_TIERS[r.tier].weight * runaMfMul(r.tier, mf);
+// the chance a monster of this tier and level drops a rune, with your magic find
+export function runaOdds(tier, lvl, mf = 0) {
+  const pool = runaPool(lvl), base = pool.reduce((a, r) => a + RUNA_TIERS[r.tier].weight, 0);
+  return RUNA_CHANCE[tier] * (pool.reduce((a, r) => a + runaW(r, mf), 0) / base);
+}
+export function pickRuna(lvl, mf = 0) {
+  const pool = runaPool(lvl);
+  let t = Math.random() * pool.reduce((a, r) => a + runaW(r, mf), 0);
+  for (const r of pool) if ((t -= runaW(r, mf)) <= 0) return r.id;
   return pool[0].id;
 }
 // Weapon damage and defence after the item's own quality and +% rolls.
@@ -537,7 +552,7 @@ export function setCounts(ch) {
 }
 
 // Everything derived from attributes + gear + set bonuses + class passive.
-export function charStats(ch) {
+export function charStatsRaw(ch) {
   const P = {};
   const add = (props) => { for (const [k, v] of Object.entries(props)) P[k] = typeof v === "boolean" ? (P[k] || v) : (P[k] || 0) + v; };
   add(CLASSES[ch.cls].passive);
@@ -596,6 +611,74 @@ export function charStats(ch) {
     potion: P.potion || 0, beltSlots, mf: P.mf || 0, gf: P.gf || 0, xp: P.xp || 0,
     spellDmg: P.spellDmg || 0, magicWeapon: !!(weapon && BASE[weapon.base].magic),
   };
+}
+
+// ---------- gear against plain white gear ----------
+// What gear adds is held in check against a reference: you (same class, level, attributes, pet and horse)
+// in plain white gear of your level, with a white weapon of the kind you hold (gearRef). How much more you
+// hit (gearHit: your expected hit with a perfect line, crits by chance, listening bonuses) and how much
+// more you can take (gearTough: life over the share of a blow that gets through, half the monsters
+// elemental) is put through gearCurve: no change up to the reference, then a curve that gives about 2× for
+// really good gear (GEAR_GOOD) and never reaches 3× (GEAR_BEST). Your damage and elemental damage are
+// scaled to match (so the sheet shows what you really hit); defence through takenMul, a multiplier on
+// every blow you take (monsterAttack, heavyBlow, the monster tooltip). 2026-11-30: before, a level-120
+// character in mythics hit about 11× and took about ⅓ of what plain white gear did.
+// GEAR_GOOD: the raw ratio that comes out at 2×, for damage and for defence (gear spreads damage much
+// more than defence: at level 120 mythics hit about 10× plain white raw, but take only about ⅓ as much)
+export const GEAR_BEST = 3, GEAR_GOOD = { hit: 6, tough: 2.5 };
+// raw ratio g → effective: 1 + (BEST-1)(1 - e^(-(g-1)/c)); c set so that g = GEAR_GOOD gives 2
+export const gearCurve = (g, good = GEAR_GOOD.hit) => (g <= 1 ? g : 1 + (GEAR_BEST - 1) * (1 - Math.exp((-(g - 1) * Math.log(2)) / (good - 1))));
+export function gearHit(st) {
+  const mode = st.kind === "ranged" ? 0.7 * (1 + st.dmgCloze / 100) : 1 + st.dmgDictation / 100;
+  const elem = Object.values(st.elem).reduce((a, v) => a + v, 0);
+  return (((st.dmg[0] + st.dmg[1]) / 2) * mode * (1 + st.crit / 100) + elem * (1 + st.crit / 200)) * (1 + (st.spellDmg || 0) / 400);
+}
+export function gearTough(st, lvl) {
+  const dr = Math.min(0.75, st.armor / (st.armor + 25 + 12 * lvl));
+  const res = (st.resFire + st.resCold + st.resLight + st.resPoison) / 400;
+  const through = (1 - st.dodge / 100) * (1 - st.block / 100) * (0.75 * (1 - dr) + 0.25 * (1 - res));
+  return st.maxLife / Math.max(0.01, through);
+}
+const REF_SLOTS = ["head", "body", "hands", "belt", "feet"];
+const refCache = new Map();
+export function gearRef(ch) {
+  const w = ch.equip?.[`weapon${ch.swap}`], kind = w ? BASE[w.base].kind : "melee";
+  const key = [ch.cls, ch.level, kind, JSON.stringify(ch.base), ch.pet, ch.mount].join("|");
+  if (refCache.has(key)) return refCache.get(key);
+  // a fixed seed: the same reference every time (Math.random is put back right after)
+  const R = Math.random;
+  let seed = 0x5eed ^ ch.level;
+  Math.random = () => { seed = (seed + 0x6d2b79f5) | 0; let t = Math.imul(seed ^ (seed >>> 15), 1 | seed); t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t; return ((t ^ (t >>> 14)) >>> 0) / 4294967296; };
+  let hit = 0, tough = 0;
+  const N = 16;
+  try {
+    for (let i = 0; i < N; i++) {
+      const equip = {};
+      for (let k = 0; k < 2000; k++) { const b = pickBase(ch.level, "weapon"); if (BASE[b.id].kind === kind) { equip.weapon1 = makeItem(b.id, "normal", ch.level); break; } }
+      for (const slot of REF_SLOTS) { const b = pickBase(ch.level, slot); if (b) equip[slot] = makeItem(b.id, "normal", ch.level); }
+      const st = charStatsRaw({ ...ch, equip, swap: 1 });
+      hit += gearHit(st); tough += gearTough(st, ch.level);
+    }
+  } finally { Math.random = R; }
+  const ref = { hit: hit / N, tough: tough / N };
+  if (refCache.size > 200) refCache.clear();
+  refCache.set(key, ref);
+  return ref;
+}
+export function charStats(ch) {
+  const st = charStatsRaw(ch);
+  if (!ch.level || !ch.base) return st;
+  const ref = gearRef(ch);
+  const gh = gearHit(st) / ref.hit, gt = gearTough(st, ch.level) / ref.tough;
+  const k = gh > 1 ? gearCurve(gh) / gh : 1;
+  if (k < 1) {
+    st.dmg = [Math.max(1, Math.round(st.dmg[0] * k)), Math.max(1, Math.round(st.dmg[1] * k))];
+    for (const e of Object.keys(st.elem)) st.elem[e] = Math.round(st.elem[e] * k);
+  }
+  const ft = gearCurve(gt, GEAR_GOOD.tough);
+  st.takenMul = gt > 1 ? gt / ft : 1;
+  st.gear = { hitRaw: gh, hit: gearCurve(gh), toughRaw: gt, tough: ft };
+  return st;
 }
 
 // Mana costs scale with level so replays always matter.
@@ -728,7 +811,8 @@ export function monsterAttack(ch, st, m, acc, level, D = DIFFICULTY.medio) {
   // half of an elemental monster's hit is its element, which your resistance reduces; the rest your armour
   const phys = m.el ? raw * 0.5 * (1 - dr) : raw * (1 - dr);
   const elDmg = m.el ? raw * 0.5 * (1 - st[`res${cap(m.el)}`] / 100) : 0;
-  return { dmg: Math.max(1, Math.round(phys + elDmg)), phys, el: m.el || null, elDmg };
+  const tm = st.takenMul || 1;
+  return { dmg: Math.max(1, Math.round((phys + elDmg) * tm)), phys: phys * tm, el: m.el || null, elDmg: elDmg * tm };
 }
 const cap = (s) => s[0].toUpperCase() + s.slice(1);
 // A boss's signature blow: like a normal one (armour, resistance; what you got right still softens it),
@@ -738,8 +822,9 @@ export const BLOW_CAP = 0.65;
 export function heavyBlow(st, m, acc, mult, D = DIFFICULTY.medio) {
   const raw = m.dmg * D.dmgTaken * (1 - 0.5 * acc) * mult * (0.9 + Math.random() * 0.2);
   const dr = Math.min(0.75, st.armor / (st.armor + 25 + 12 * m.lvl));
-  let phys = m.el ? raw * 0.5 * (1 - dr) : raw * (1 - dr);
-  let elDmg = m.el ? raw * 0.5 * (1 - st[`res${cap(m.el)}`] / 100) : 0;
+  const tm = st.takenMul || 1;
+  let phys = (m.el ? raw * 0.5 * (1 - dr) : raw * (1 - dr)) * tm;
+  let elDmg = (m.el ? raw * 0.5 * (1 - st[`res${cap(m.el)}`] / 100) : 0) * tm;
   const cap50 = st.maxLife * BLOW_CAP, total = phys + elDmg;
   if (total > cap50) { phys *= cap50 / total; elDmg *= cap50 / total; }
   return { dmg: Math.max(1, Math.round(phys + elDmg)), phys, el: m.el || null, elDmg };
@@ -852,13 +937,13 @@ export function lootFor(m, ch, st, D = DIFFICULTY.medio, good = 1, luck = 1) {
   for (let i = 0; i < n; i++) out.push(randomItem(m.lvl, st.mf, bonus, null, D, good, null, luck));
   if (chance(relicChance(m))) out.push(makeRelic());
   if (chance({ normal: 0.12, minion: 0.06, champion: 0.3, unique: 0.5, boss: 1 }[m.tier])) {
-    const tier = m.lvl >= 24 ? 2 : m.lvl >= 10 ? 1 : 0;
+    const tier = potionTier(m.lvl);
     out.push(makePotion(chance(0.08) ? "rejuv" : chance(0.55) ? "life" : "mana", tier));
   }
   if (chance(GEM_CHANCE[m.tier])) {
     out.push(makeGem(pick(Object.keys(GEMS)), gemGrade(m.lvl)));
   }
-  if (chance(RUNA_CHANCE[m.tier])) out.push(makeRuna(pickRuna(m.lvl)));
+  if (chance(runaOdds(m.tier, m.lvl, st.mf))) out.push(makeRuna(pickRuna(m.lvl, st.mf)));
   return { gold: chance(0.7) || m.tier !== "normal" ? gold : 0, items: out };
 }
 
@@ -901,6 +986,15 @@ export function alembic(items) {
   return alembicRecipe(items) || melt;
 }
 function alembicRecipe(items) {
+  // 1 rainbow item alone: a piece of a coloured set (ancestral, legendary or mythic, a third each) at its level
+  if (items.length === 1 && items[0].rarity === "tunjo") {
+    const lvl = items[0].ilvl, tiers = ["ancestral", "legendario", "mitico"];
+    let tier = pick(tiers), sets = setPool((x) => x.tier === tier, lvl, 4);
+    if (!sets.length) { tier = tiers.find((t) => setPool((x) => x.tier === t, lvl, 4).length); sets = tier ? setPool((x) => x.tier === tier, lvl, 4) : []; }
+    if (!sets.length) return { result: null, text: "Todavía no hay conjuntos de color a tu nivel." };
+    const set = pick(sets), it = topSetPiece(tier, set, pick(set.pieces), lvl);
+    return { result: it, text: `El objeto del arcoíris se vuelve una pieza de ${set.name}.` };
+  }
   // 3 of the same rune: the next one up (not into the last, Chiminigagua: that one only falls)
   const runas = items.filter((i) => i.kind === "runa");
   if (items.length === 3 && runas.length === 3 && runas.every((r) => r.runa === runas[0].runa)) {
@@ -959,6 +1053,7 @@ function alembicRecipe(items) {
 }
 export const RECIPES = [
   "Un conjunto completo (una pieza de cada, nada más) → la camiseta encantada del conjunto: todas las bonificaciones del conjunto y la mitad de las propiedades de sus piezas (sin su defensa ni su daño; las gemas engastadas se pierden). Se lleva debajo de todo, en un sitio propio; mientras la llevas, se te ve con el conjunto entero (tú eliges qué piezas). Va a tus camisetas, una por conjunto",
+  "1 objeto del arcoíris, solo → una pieza de un conjunto de color, al azar: ancestral, legendario o mítico (uno de cada tres), de su mismo nivel",
   "3 gemas iguales → la gema del grado siguiente",
   "3 runas iguales → la runa siguiente (Ata → Bosa → … ; la última, Chiminigagua, solo cae)",
   "3 gemas perfectas + 1 objeto mágico → objeto raro del mismo tipo",

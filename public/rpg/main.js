@@ -135,6 +135,15 @@ function capComboStart() {
   }
   if (n) save();
 }
+// Once (2026-12-01, when tiers past mayor came in): the life and mana potions you carry become the
+// best tier for your level, since before then nothing better than mayor could be had.
+function upgradePotions() {
+  if (!ch || ch.potionTiersV >= 1) return;
+  const t = E.potionTier(ch.level);
+  for (const p of [...(ch.belt || []), ...ch.inv, ...(ch.stash || [])]) if (p?.kind === "potion" && p.potion !== "rejuv" && (p.tier || 0) < t) p.tier = t;
+  ch.potionTiersV = 1;
+  save();
+}
 function dropRunes() {
   if (!ch) return;
   const all = () => [...Object.values(ch.equip || {}), ...ch.inv, ...(ch.stash || [])].filter(Boolean);
@@ -282,7 +291,7 @@ function zoneOffset(z, depth = 0) {
 // never heard and the ones that have cost you most. Courses and El Remolino keep their own rules.
 const BOSS_GATE = 0.5;
 const gated = (z) => !z.fights && !z.dynamic && !z.review;
-const zoneDone = (z, depth = 0) => { const zl = zoneLines(z, depth); return { n: zl.length, m: zl.filter((si) => lineMastered(si, "dict") || lineMastered(si, "cloze")).length }; };
+const zoneDone = (z, depth = 0) => { const zl = zoneLines(z, depth); return { n: zl.length, m: zl.filter((si) => lineDone(si)).length }; };
 const bossReady = (z, depth = 0) => { const { n, m } = zoneDone(z, depth); return m >= Math.ceil(n * BOSS_GATE); };
 const bossNeed = (z, depth = 0) => { const { n, m } = zoneDone(z, depth); return `${m}/${Math.ceil(n * BOSS_GATE)}`; };
 // past the last group with the boss not ready: the group whose lines you know least (ties: the next in turn)
@@ -329,7 +338,7 @@ function episodeLines() {
   for (let d = 0; d < descentsOf(ab); d++) zoneLines(ab, d).forEach((si) => out.add(si));
   return [...out];
 }
-const lineDone = (si) => lineMastered(si, "dict") || lineMastered(si, "cloze");
+const lineDone = (si) => lineMastered(si, "dict") || lineMastered(si, "cloze") || lineMastered(si, "cloze2");
 const episodeDone = () => { const L = episodeLines(); return L.length > 0 && L.every(lineDone); };
 // how much each line has cost you, hardest first
 function struggleRank() {
@@ -373,8 +382,13 @@ function remolinoCard() {
 // Mastery is kept twice in an episode: by dictation (melee, every word) and by filling the gaps
 // (ranged), so a line mastered one way can still be mastered the other. Which counts goes with the
 // weapon in your hand. A course keeps one, its modes decide the exercise.
-const scoreKind = () => (S.T?.zones || stats().kind !== "ranged" ? "dict" : "cloze");
-const mastery = (kind = scoreKind()) => { const k = kind === "cloze" ? "masteryCloze" : "mastery"; return ((ch[k] ||= {})[S.ep] ||= {}); };
+// With a ranged weapon you choose plain gaps or double gaps (ch.gapsDouble): twice the words missing in
+// each line, mastered and rewarded on its own ("cloze2").
+const isGap = (k) => k === "cloze" || k === "cloze2";
+const scoreKind = () => (S.T?.zones || stats().kind !== "ranged" ? "dict" : ch.gapsDouble ? "cloze2" : "cloze");
+const MASTERY_KEY = { dict: "mastery", cloze: "masteryCloze", cloze2: "masteryCloze2" };
+const KIND_NAME = { dict: "Dictado", cloze: "Huecos", cloze2: "Huecos dobles" };
+const mastery = (kind = scoreKind()) => { const k = MASTERY_KEY[kind] || "mastery"; return ((ch[k] ||= {})[S.ep] ||= {}); };
 
 // Easier difficulties split a line into short chunks (always the same ones), each its own attack.
 function chunks(si, max) {
@@ -393,16 +407,17 @@ function chunks(si, max) {
 }
 const exKey = (e) => (e.a === 0 && e.b === S.T.segments[e.si].words.length ? `${e.si}` : `${e.si}:${e.a}-${e.b}`) + (e.v ? "#2" : "");
 // Filling the gaps, every line (or chunk) comes twice: the second time with other words missing.
-function clozeBlanks(e, words) {
-  const key = e.si * 64 + e.a, segs = { [key]: { words } }, n = E.diffOf(ch).cloze;
-  const first = chooseBlanks(segs, key, n);
-  return e.v ? chooseBlanks(segs, key, n, first) : first;
+// Double gaps: twice as many (up to half the line's words).
+function clozeBlanks(e, words, kind = scoreKind()) {
+  const key = e.si * 64 + e.a, segs = { [key]: { words } }, dbl = kind === "cloze2", n = E.diffOf(ch).cloze * (dbl ? 2 : 1), share = dbl ? 0.5 : 0.25;
+  const first = chooseBlanks(segs, key, n, [], share);
+  return e.v ? chooseBlanks(segs, key, n, first, share) : first;
 }
-const hasSecond = (e) => { const w = S.T.segments[e.si].words.slice(e.a, e.b); return clozeBlanks({ ...e, v: 1 }, w).join() !== clozeBlanks(e, w).join(); };
+const hasSecond = (e, kind = scoreKind()) => { const w = S.T.segments[e.si].words.slice(e.a, e.b); return clozeBlanks({ ...e, v: 1 }, w, kind).join() !== clozeBlanks(e, w, kind).join(); };
 const exMastered = (e, kind, M = mastery(kind)) => (M[exKey(e)] ?? 0) >= 1;
 // a line counts as mastered if you got it all perfect, whole or chunk by chunk
 // (filling the gaps: both passes, where the line has a second one)
-const passes = (e, kind, M) => exMastered(e, kind, M) && ((kind ?? scoreKind()) !== "cloze" || !hasSecond(e) || exMastered({ ...e, v: 1 }, kind, M));
+const passes = (e, kind = scoreKind(), M) => exMastered(e, kind, M) && (!isGap(kind) || !hasSecond(e, kind) || exMastered({ ...e, v: 1 }, kind, M));
 const lineMastered = (si, kind, M) => passes({ si, a: 0, b: S.T.segments[si].words.length }, kind, M) || [4, 8].some((mx) => { const c = chunks(si, mx); return c.length > 1 && c.every((e) => passes(e, kind, M)); });
 const mastered = (lines, kind) => lines.filter((si) => lineMastered(si, kind)).length;
 function buildQueue(slot = {}) {
@@ -420,7 +435,7 @@ function buildQueue(slot = {}) {
   const rank = (e) => (exMastered(e) || lineMastered(e.si) ? 2 : M[exKey(e)] != null ? 1 : 0);
   // filling the gaps: each one's second pass, other words missing, two exercises after its first
   const twice = (list) => {
-    if (fight || scoreKind() !== "cloze") return list;
+    if (fight || !isGap(scoreKind())) return list;
     const both = [];
     list.forEach((e, k) => { both.push(e); if (k >= 2 && hasSecond(list[k - 2])) both.push({ ...list[k - 2], v: 1 }); });
     for (const e of list.slice(-2)) if (hasSecond(e)) both.push({ ...e, v: 1 });
@@ -446,7 +461,7 @@ function buildQueue(slot = {}) {
 function bossQueue(z, depth) {
   const zi = Math.max(0, ZONES.indexOf(z)), diff = ch.difficulty || "medio";
   const want = PER_BOSS + Math.max(2, Math.min(18, 3 + 2 * zi + (diff === "dificil" ? 3 : diff === "facil" ? -2 : 0) + Math.min(6, depth)));
-  const M = mastery(), A = missAt(), cost = ch.struggle?.[S.ep] || {}, cloze = scoreKind() === "cloze";
+  const M = mastery(), A = missAt(), cost = ch.struggle?.[S.ep] || {}, cloze = isGap(scoreKind());
   const exs = (si) => chunks(si, E.diffOf(ch).maxWords).flatMap((c) => (cloze && hasSecond(c) ? [c, { ...c, v: 1 }] : [c]));
   const fresh = [], hard = [], known = [];
   for (const si of zoneLines(z, depth)) {
@@ -480,7 +495,7 @@ function bossMix(own, course) {
   const zi = Math.max(0, ZONES.indexOf(S.zone)), diff = ch.difficulty || "medio";
   const want = Math.max(2, Math.min(18, 3 + 2 * zi + (diff === "dificil" ? 3 : diff === "facil" ? -2 : 0) + Math.min(6, depth)));
   const from = new Set(zoneLines(S.zone, depth));
-  const mine = new Set(own.map((e) => e.si)), M = mastery(), A = missAt(), cloze = scoreKind() === "cloze";
+  const mine = new Set(own.map((e) => e.si)), M = mastery(), A = missAt(), cloze = isGap(scoreKind());
   const pool = [];
   for (const si of from) {
     if (mine.has(si) || S.T.segments[si].flagged || lineMastered(si)) continue;
@@ -623,7 +638,7 @@ function renderScore() {
   const b = $("#scoreBtn");
   if (!b) return;
   if (!ch?.rating) return void (b.hidden = true);
-  const R = ch?.rating, k = scoreKind() === "cloze" && R?.cloze?.n ? "cloze" : R?.dict?.n ? "dict" : R?.cloze?.n ? "cloze" : null;
+  const R = ch?.rating, k = isGap(scoreKind()) && R?.cloze?.n ? "cloze" : R?.dict?.n ? "dict" : R?.cloze?.n ? "cloze" : null;
   b.hidden = !k;
   if (!k) return;
   const v = RT.shown(R[k].th), prov = RT.provisional(R[k]);
@@ -653,7 +668,7 @@ function renderHud() {
   }
   renderSpells(st);
   const w = ch.equip[`weapon${ch.swap}`];
-  $("#swapBtn").innerHTML = `<span class="set">${ch.swap === 1 ? "I" : "II"}</span>${w ? itemIco(w) : icon("crossed-swords", "#777")}<span class="mode">${st.kind === "ranged" ? "Huecos" : "Dictado"}</span>`;
+  $("#swapBtn").innerHTML = `<span class="set">${ch.swap === 1 ? "I" : "II"}</span>${w ? itemIco(w) : icon("crossed-swords", "#777")}<span class="mode">${st.kind === "ranged" ? (ch.gapsDouble ? "Huecos ×2" : "Huecos") : "Dictado"}</span>`;
 }
 
 // The brujo's spells: one kept prepared (ch.spell), cast with every attack while there's mana.
@@ -698,6 +713,7 @@ function keysCard() {
     ])}
     ${group("En combate", [
       [k("Enter"), "Ataca con lo que escribiste; después, sigue"],
+      [k("Enter"), "En la aldea, sal al camino; en el camino, continúa donde lo dejaste"],
       [k("Tab"), "Vuelve a oír la frase (en los huecos, pasa al siguiente)"],
       [k("Mayús", "Tab"), "La oyes despacio"],
       [k(alt, "H"), "Pista"],
@@ -709,6 +725,7 @@ function keysCard() {
     ])}
     ${group("En todas partes", [
       [k(alt, "S"), "Cambia de armas (I y II)"],
+      [k(alt, "D"), "Con arma a distancia: huecos sencillos o dobles"],
       [k("C"), "Personaje"], [k("I"), "Inventario"], [k("M"), "Sonido sí / no"],
       [k("Esc"), "Cierra paneles y ventanas"],
     ])}
@@ -819,7 +836,16 @@ function swapWeapons() {
   save(); renderHud(); renderPanels(); renderMe();
   if (S.F && !S.F.checked && S.F.si != null) setupExercise(true);
   if (S.F && !S.F.review) renderGroupMastery();
-  toast(`Armas ${ch.swap === 1 ? "I" : "II"}: ${stats().kind === "ranged" ? "atacas rellenando huecos" : "atacas dictando"}`);
+  toast(`Armas ${ch.swap === 1 ? "I" : "II"}: ${stats().kind === "ranged" ? (ch.gapsDouble ? "atacas rellenando huecos dobles" : "atacas rellenando huecos") : "atacas dictando"}`);
+}
+// plain gaps or double gaps, for ranged weapons (Alt+D, or on the map)
+function setGapsDouble(on) {
+  ch.gapsDouble = !!on;
+  save(); renderHud();
+  if (S.F && !S.F.checked && S.F.si != null) setupExercise(true);
+  if (S.F && !S.F.review) renderGroupMastery();
+  if (S.view === "map") renderMap();
+  toast(on ? "Huecos dobles: el doble de palabras ocultas en cada frase" : "Huecos sencillos");
 }
 $("#swapBtn").onclick = swapWeapons;
 
@@ -1018,7 +1044,7 @@ function itemActions(id) {
   if (where === "inv" && inTown) A.push(["Guardar en el alijo", () => move(it.id, ch.stash, STASH_SIZE, "El alijo está lleno")]);
   if (where === "stash") A.push(["Sacar al inventario", () => move(it.id, ch.inv, INV_SIZE, "El inventario está lleno")]);
   if (where === "belt") A.push(["Al inventario", () => move(it.id, ch.inv, INV_SIZE, "El inventario está lleno")]);
-  if (inTown && where !== "belt" && it.kind !== "relic") A.push([`Vender (${E.itemValue(it)} de oro)`, () => sell(it.id)]);
+  if (inTown && where !== "belt" && sellable(it)) A.push([`Vender (${E.itemValue(it)} de oro)`, () => sell(it.id)]);
   // throwing away is for good, so it asks once more
   if (!inTown && where === "inv") A.push(["Tirar…", () => setTimeout(() => openMenu(document.querySelector(`[data-id="${it.id}"]`) || $("#invPanel"), [
     [`Sí, tirar ${E.itemName(it)} para siempre`, () => { remove(it.id); save(); renderPanels(); toast(`Tiraste ${E.itemName(it)}`); }],
@@ -1219,8 +1245,12 @@ function sortList(list) {
   list.sort(sortCompare);
   save(); if (S.view === "town") renderTown(); renderPanels();
 }
+// the transformer and the rainbow items aren't for sale
+const sellable = (it) => it && it.kind !== "relic" && it.rarity !== "tunjo";
 function sell(id) {
-  if (findItem(id)?.it.kind === "relic") return toast("El transformador no se vende");
+  const f = findItem(id);
+  if (f?.it.kind === "relic") return toast("El transformador no se vende");
+  if (f?.it.rarity === "tunjo") return toast("Los objetos del arcoíris no se venden");
   const it = remove(id);
   ch.gold += E.itemValue(it);
   // the last few sales can be bought back at the same price, in case of a slip
@@ -1322,7 +1352,7 @@ function listActions(it, tab, slot) {
   if (it.unid && tab !== "equip") A.push(`<button data-la="identify">Identificar</button>`);
   if (town && tab === "inv") A.push(`<button data-la="tostash">Al alijo</button>`);
   if (town && tab === "stash") A.push(`<button data-la="toinv">A la bolsa</button>`);
-  if (town && tab !== "equip" && it.kind !== "relic") A.push(`<button data-la="sell" class="sellbtn">Vender <b>${E.itemValue(it)}</b></button>`);
+  if (town && tab !== "equip" && sellable(it)) A.push(`<button data-la="sell" class="sellbtn">Vender <b>${E.itemValue(it)}</b></button>`);
   // only from the bag; it's for good, so the first click asks
   if (tab === "inv") A.push(`<button data-la="toss" class="tossbtn">Tirar</button>`);
   return A.join("");
@@ -1503,7 +1533,8 @@ function renderChar() {
         + els.map(([k, v]) => row(`&nbsp;&nbsp;+ ${ELEMENTS[k].name.toLowerCase()}`, `+${v}`, "sub")).join("")
         + `<p class="dim small">Todo se suma en cada golpe. Una frase a medias hace la parte proporcional, y un monstruo que resiste un elemento recibe menos de esa parte.</p>`;
     })()}
-    ${row("Tipo de ataque", st.kind === "ranged" ? "Rellenar huecos" : "Dictado")}
+    ${row("Tipo de ataque", st.kind === "ranged" ? (ch.gapsDouble ? "Rellenar huecos dobles" : "Rellenar huecos") : "Dictado")}
+    ${st.gear ? row("Frente a equipo blanco", `daño ×${n1(st.gear.hit)}`) + (st.gear.hitRaw > st.gear.hit + 0.05 ? `<p class="dim small">Sin tope sería ×${n1(st.gear.hitRaw)}. Lo que te da el equipo se compara con el de un personaje como tú con equipo blanco de tu nivel, y se acerca a ×3 sin llegar nunca: buen equipo da cerca de ×2.</p>` : "") : ""}
     ${E.spellsFor(ch).length ? `<h3>Hechizos</h3>
       <p class="dim small">${E.canCast(ch, st) ? "Prepara uno (Q, W, E, R, o Alt con la letra mientras escribes) y sale con cada ataque mientras te alcance el maná. Tu acierto en la frase decide su fuerza; la energía, no la destreza, sube su daño." : "<b>Necesitas una varita, un cetro o un bastón</b> para lanzarlos."}${st.spellDmg ? ` Daño de hechizos +${st.spellDmg}%.` : ""}</p>
       ${E.spellsFor(ch).map((sp) => `<div class="srow spellrow${ch.level < sp.lvl ? " dim" : ""}"><span>${icon(sp.icon, sp.color)} <b>${esc(sp.name)}</b> <kbd>${sp.key.toUpperCase()}</kbd><small>${esc(sp.desc)}</small></span><b>${ch.level < sp.lvl ? `nivel ${sp.lvl}` : `${E.spellCost(ch, sp)} maná`}</b></div>`).join("")}` : ""}
@@ -1520,6 +1551,7 @@ function renderChar() {
     ${row("Defensa", st.armor)}
     ${st.block ? row("Bloqueo", `${st.block}%`) : ""}
     ${row("Esquiva", `${st.dodge.toFixed(1)}%`)}
+    ${st.gear ? row("Frente a equipo blanco", `aguante ×${n1(st.gear.tough)}`) + (st.takenMul > 1.01 ? `<p class="dim small">Sin tope sería ×${n1(st.gear.toughRaw)}: por eso cada golpe que recibes se multiplica por ${n1(st.takenMul)}, y el aguante se queda por debajo de ×3.</p>` : "") : ""}
     ${row("Res. fuego", `${st.resFire}%`, "fire")}${row("Res. frío", `${st.resCold}%`, "cold")}${row("Res. rayo", `${st.resLight}%`, "light")}${row("Res. veneno", `${st.resPoison}%`, "poison")}
     ${ratingPanel()}
     <h3>Escucha</h3>
@@ -2058,17 +2090,17 @@ function townScene(tab) {
   return `<div class="townscene" style="background-image:url('${new URL(`rpg/scenes/v-${tab}.png`, location.href).href}')" aria-hidden="true">${fx}${tab === "camisetas" ? hungShirts() : ""}</div>`;
 }
 function renderTown() {
-  dropRunes(); capComboStart(); necklacesToShirts(); attuneTunjo();
+  dropRunes(); capComboStart(); upgradePotions(); necklacesToShirts(); attuneTunjo();
   const st = stats();
   ch.life = st.maxLife; ch.mana = st.maxMana; // rest in town
   S.townTab = S.townTab === "collares" ? "camisetas" : S.townTab === "gamble" || S.townTab === "coleccion" ? "merchant" : S.townTab || "merchant"; // (Apuestas and Colección are gone)
-  const tierNow = ch.level >= 24 ? 2 : ch.level >= 10 ? 1 : 0;
+  const tierNow = E.potionTier(ch.level);
   const tabs = [["merchant", "Mercader"], ["casetes", "Tunjos"], ["sell", "Vender"], ["stash", "Alijo"], ["alembic", "Alambique"], ["camisetas", "Camisetas"], ["monton", "Montón"], ["establo", "Establo"]];
   let body = "";
   if (S.townTab === "merchant") {
     body = `<p class="dim">Pociones para el camino. Para vender, la pestaña Vender.</p><div class="shop">` +
       ["life", "mana", "rejuv"].map((type) => {
-        const P = POTIONS[type], tier = type === "rejuv" ? 0 : tierNow, price = P.price[tier];
+        const P = POTIONS[type], tier = tierNow, price = P.price[tier];
         const tmp = E.makePotion(type, tier);
         return `<div class="ware">${itemIco(tmp)}<div><b>${esc(E.itemName(tmp))}</b><span class="dim">${price} de oro</span></div><button data-buy="${type}" ${ch.gold < price ? "disabled" : ""}>Comprar</button></div>`;
       }).join("") + `</div><button id="fillBelt">Llenar el cinturón</button>${touch() ? "" : keysCard()}`;
@@ -2107,7 +2139,7 @@ function renderTown() {
   screen.innerHTML = `
     <section class="town">
       <div class="townhead">${icon("village", "#d8c49a", "big")}<div><h2>La aldea</h2><p class="dim">Descansas junto al fogón: vida y maná al máximo.</p></div>
-        <button id="toMap" class="primary">Salir al camino</button></div>
+        <button id="toMap" class="primary">Salir al camino <kbd>Enter</kbd></button></div>
       <div class="tabs">${tabs.map(([id, l]) => `<button data-tab="${id}" class="${S.townTab === id ? "on" : ""}">${l}</button>`).join("")}</div>
       ${townScene(S.townTab)}
       <div class="townbody">${body}</div>
@@ -2123,7 +2155,6 @@ function renderTown() {
   $("#moundGo")?.addEventListener("click", transformMound);
   screen.querySelectorAll("[data-throw]").forEach((b) => (b.onclick = () => throwGems(b.dataset.throw, b.dataset.all ? Infinity : 1)));
   $("#buyTunjo")?.addEventListener("click", buyTunjo);
-  screen.querySelectorAll("[data-tback]").forEach((b) => (b.onclick = () => tunjoBack(b.dataset.tback)));
   $("#sortStash")?.addEventListener("click", sortStash);
   $("#idAll")?.addEventListener("click", () => { const n = nextUnid(); if (n) identify(n.id, true); });
   $("#stashList")?.addEventListener("click", () => openItemList("stash"));
@@ -2163,7 +2194,7 @@ function renderTown() {
   });
 }
 function buyPotion(type, quiet) {
-  const tier = type === "rejuv" ? 0 : ch.level >= 24 ? 2 : ch.level >= 10 ? 1 : 0;
+  const tier = E.potionTier(ch.level);
   const price = POTIONS[type].price[tier];
   if (ch.gold < price) { if (!quiet) toast("No te alcanza el oro"); return false; }
   const p = E.makePotion(type, tier);
@@ -2209,13 +2240,13 @@ function companionProgressHtml() {
 // mastery, enterable once you've got that deep; past the end, one row for going on deeper.
 function descentList(z, zp) {
   const n = descentsOf(z), deep = deepest(zp), cur = zp.depth || 0;
-  const bar = (lines, k) => { const m = mastered(lines, k); return `<span class="dbar" title="${k === "dict" ? "Dictado" : "Huecos"}: ${m}/${lines.length} frases al 100%"><i style="width:${(m / lines.length) * 100}%"></i></span><span class="dcount">${k === "dict" ? "dictado" : "huecos"} ${m}/${lines.length}</span>`; };
+  const bar = (lines, k) => { const m = mastered(lines, k); return `<span class="dbar" title="${KIND_NAME[k]}: ${m}/${lines.length} frases al 100%"><i style="width:${(m / lines.length) * 100}%"></i></span><span class="dcount">${KIND_NAME[k].toLowerCase()} ${m}/${lines.length}</span>`; };
   const row = (d, label, span) => {
     const lines = zoneLines(z, d), reach = d <= deep, here = d === cur;
-    const prize = ["dict", "cloze"].map((k) => zoneRewardGot(z, d, k) ? "✓" : "").join("");
+    const prize = ["dict", "cloze", "cloze2"].map((k) => zoneRewardGot(z, d, k) ? "✓" : "").join("");
     return `<li class="descent${here ? " here" : ""}${reach ? "" : " far"}">
       <span class="dname"><b>${label}</b> <span class="dim">nivel ${atLevel(z).lvl[0] + d * 2}${span ? ` · ${span}` : ""}</span>${here ? ` <span class="dhere">${zp.pack >= z.packs ? (bossReady(z, d) ? "jefe" : `grupos extra: ${bossNeed(z, d)} para el jefe`) : `grupo ${zp.pack + 1}`}</span>` : ""}</span>
-      <span class="dmast">${bar(lines, "dict")}${bar(lines, "cloze")}${prize ? `<span class="dprize" title="Premios recibidos: dictado y huecos al 100%">${prize}</span>` : ""}</span>
+      <span class="dmast">${bar(lines, "dict")}${bar(lines, "cloze")}${bar(lines, "cloze2")}${prize ? `<span class="dprize" title="Premios recibidos: dictado, huecos y huecos dobles al 100%">${prize}</span>` : ""}</span>
       ${reach ? `<button data-zone="${z.id}" data-depth="${d}" class="${here ? "primary" : ""}">${here ? "Seguir" : "Entrar"}</button>` : `<span class="dim small">Llega desde el descenso ${d}</span>`}</li>`;
   };
   const rows = [];
@@ -2236,7 +2267,7 @@ function notePlace(id) {
 }
 function notePlaceKind() {
   const P = ch.lastPlace?.[S.ep];
-  if (P && P.zone === S.zone?.id && (S.F.mode === "cloze" || S.F.mode === "dictation") && !S.F.lesson) P.kind = S.F.mode === "cloze" ? "cloze" : "dict";
+  if (P && P.zone === S.zone?.id && (S.F.mode === "cloze" || S.F.mode === "dictation") && !S.F.lesson) P.kind = S.F.mode === "cloze" ? (ch.gapsDouble ? "cloze2" : "cloze") : "dict";
 }
 // the kind your other weapon set attacks with
 function otherSetKind() {
@@ -2244,8 +2275,10 @@ function otherSetKind() {
   ch.swap = was === 1 ? 2 : 1;
   const k = stats().kind;
   ch.swap = was;
-  return k === "ranged" ? "cloze" : "dict";
+  return k === "ranged" ? (ch.gapsDouble ? "cloze2" : "cloze") : "dict";
 }
+// both gap kinds go with a ranged weapon: switching between them is only the choice
+const sameHand = (a, b) => a === b || (isGap(a) && isGap(b));
 function lastPlace() {
   const P = ch?.lastPlace?.[S.ep];
   if (!P || !S.T) return null;
@@ -2261,26 +2294,30 @@ function continueHtml() {
   const L = lastPlace();
   if (!L) return "";
   const { P, z, zp, depth, have, need } = L;
-  const what = P.mode ? LEVEL_NAME[P.mode] : P.kind === "cloze" ? "Rellenar huecos" : "Dictado";
+  const what = P.mode ? LEVEL_NAME[P.mode] : { cloze: "Rellenar huecos", cloze2: "Huecos dobles" }[P.kind] || "Dictado";
   const where = z.endless ? descentName(z, depth) : zp.pack < z.packs ? `grupo ${zp.pack + 1} de ${z.packs}` : zp.cleared ? "liberada" : `te espera ${BOSSNAME(z)}`;
   const prog = need ? `${have} de ${need} frases dominadas` : "";
   let note = "", ok = true;
   if (!P.mode && P.kind !== scoreKind()) {
-    if (otherSetKind() === P.kind) { const set = ch.swap === 1 ? "II" : "I"; note = P.kind === "cloze" ? `Cambia a tus armas ${set}, que rellenan huecos.` : `Cambia a tus armas ${set}, que dictan.`; }
-    else { ok = false; note = P.kind === "cloze" ? "Para seguir rellenando huecos necesitas un arma a distancia." : "Para seguir dictando necesitas un arma cuerpo a cuerpo."; }
+    if (sameHand(P.kind, scoreKind())) note = P.kind === "cloze2" ? "Vuelves a los huecos dobles." : "Vuelves a los huecos sencillos.";
+    else if (sameHand(otherSetKind(), P.kind)) { const set = ch.swap === 1 ? "II" : "I"; note = isGap(P.kind) ? `Cambia a tus armas ${set}, que rellenan huecos.` : `Cambia a tus armas ${set}, que dictan.`; }
+    else { ok = false; note = isGap(P.kind) ? "Para seguir rellenando huecos necesitas un arma a distancia." : "Para seguir dictando necesitas un arma cuerpo a cuerpo."; }
   }
-  return `<div class="continue"><button id="continueBtn" class="primary" ${ok ? "" : "disabled"}>Continuar</button>
+  return `<div class="continue"><button id="continueBtn" class="primary" ${ok ? "" : "disabled"}>Continuar <kbd>Enter</kbd></button>
     <div><b>${esc(z.name)}</b> · ${what}<span class="dim"> · ${[where, prog].filter(Boolean).join(" · ")}</span>${note ? `<p class="${ok ? "dim" : "warn"}">${note}</p>` : ""}</div></div>`;
 }
 function continuePlace() {
   const L = lastPlace();
   if (!L) return renderMap();
   const { P, z } = L;
-  if (!P.mode && P.kind !== scoreKind()) { if (otherSetKind() !== P.kind) return; swapWeapons(); }
+  if (!P.mode && P.kind !== scoreKind()) {
+    if (!sameHand(P.kind, scoreKind())) { if (!sameHand(otherSetKind(), P.kind)) return; swapWeapons(); }
+    if (isGap(P.kind)) ch.gapsDouble = P.kind === "cloze2";
+  }
   enterZone(P.zone, P.mode || undefined, z.endless ? L.depth : undefined);
 }
 function renderMap() {
-  useEpisodeZones(); migrateModes(); identifyOld(); dropRunes(); capComboStart(); necklacesToShirts(); attuneTunjo();
+  useEpisodeZones(); migrateModes(); identifyOld(); dropRunes(); capComboStart(); upgradePotions(); necklacesToShirts(); attuneTunjo();
   seedRating(); loadWordfreq();
   // prizes for zones finished before there were prizes (or when the bag was full)
   if (S.T) for (const z of ZONES) zoneRewards(z);
@@ -2292,6 +2329,10 @@ function renderMap() {
       <div class="diffpick" role="radiogroup" aria-label="Dificultad">
         ${Object.entries(E.DIFFICULTY).map(([id, d]) => `<button role="radio" aria-checked="${(ch.difficulty || "medio") === id}" data-diff="${id}"><b>${d.name}</b><span>${esc(d.desc)}</span></button>`).join("")}
       </div>
+      ${S.T.zones ? "" : `<div class="gappick" role="radiogroup" aria-label="Huecos"><span class="dim">Con arma a distancia:</span>
+        <button role="radio" aria-checked="${!ch.gapsDouble}" data-gaps="0"><b>Huecos</b><span>${E.diffOf(ch).cloze} por frase como mucho</span></button>
+        <button role="radio" aria-checked="${!!ch.gapsDouble}" data-gaps="1"><b>Huecos dobles</b><span>el doble: hasta ${E.diffOf(ch).cloze * 2} por frase</span></button>
+        <kbd>${/Mac|iPhone|iPad/.test(navigator.platform) ? "⌥" : "Alt"}+D</kbd></div>`}
       <div class="today onmap">${todayHtml()}</div>
       ${companionProgressHtml()}
       <section class="repaso" id="repaso"><p class="dim">Buscando tus mazos de Anki…</p></section>
@@ -2311,7 +2352,7 @@ function renderMap() {
           const sc = open && sceneOf(z);
           return `<li class="${open ? "" : "locked"} ${zp.cleared ? "cleared" : ""} ${sc ? "hasscene" : ""}"${sc ? ` style="--scene:url('${new URL(`rpg/scenes/${sc}.png`, location.href).href}')"` : ""}>
             <div><b>${esc(z.name)}</b> <span class="dim">nivel ${atLevel(z).lvl[0]}${z.endless ? "+" : "–" + atLevel(z).lvl[1]}</span><p>${esc(z.blurb)}</p><span class="prog">${!open ? "Derrota al jefe anterior para llegar aquí" : z.modes ? (zp.cleared ? "Liberada. Elige una forma de estudiarla:" : "Elige una forma de estudiarla:") : prog}</span>
-              ${z.endless && open ? descentList(z, zp) : (z.fights ? [["dict", "Dominio"]] : [["dict", "Dictado"], ["cloze", "Huecos"]]).map(([k, label]) => { const zm = mastered(zl, k); return `<div class="zmastery" title="${k === "cloze" ? "Frases que has completado al 100% con un arma a distancia (rellenando huecos), las dos veces: cada frase vuelve con otras palabras ocultas" : z.fights ? "Frases que has acertado al 100% al menos una vez" : "Frases que has escrito enteras al 100% con un arma cuerpo a cuerpo (dictado)"}"><span class="zbar"><i style="width:${(zm / zl.length) * 100}%"></i></span>${label}: ${zm}/${zl.length} frases <span class="zprize ${zoneRewardGot(z, zp.depth, k) ? "got" : ""}" title="Todas al 100%: ${k === "dict" ? "un objeto mítico" : "un objeto legendario o mítico"}, una vez">${zoneRewardGot(z, zp.depth, k) ? "premio recibido" : `premio: ${k === "dict" ? "mítico" : "legendario o mítico"}`}</span></div>`; }).join("")}${z.fights || (z.endless && open) ? "" : `<div class="zmastery">${fmtTime(S.T.segments[zl[0]].start)}–${fmtTime(S.T.segments[zl[zl.length - 1]].end)} del episodio</div>`}</div>
+              ${z.endless && open ? descentList(z, zp) : (z.fights ? [["dict", "Dominio"]] : [["dict", "Dictado"], ["cloze", "Huecos"], ["cloze2", "Huecos dobles"]]).map(([k, label]) => { const zm = mastered(zl, k); return `<div class="zmastery" title="${k === "cloze2" ? "Frases que has completado al 100% con huecos dobles (el doble de palabras ocultas), las dos veces: cada frase vuelve con otras palabras ocultas" : k === "cloze" ? "Frases que has completado al 100% con un arma a distancia (rellenando huecos), las dos veces: cada frase vuelve con otras palabras ocultas" : z.fights ? "Frases que has acertado al 100% al menos una vez" : "Frases que has escrito enteras al 100% con un arma cuerpo a cuerpo (dictado)"}"><span class="zbar"><i style="width:${(zm / zl.length) * 100}%"></i></span>${label}: ${zm}/${zl.length} frases <span class="zprize ${zoneRewardGot(z, zp.depth, k) ? "got" : ""}" title="Todas al 100%: ${k === "dict" ? "un objeto mítico" : "un objeto legendario o mítico"}, una vez">${zoneRewardGot(z, zp.depth, k) ? "premio recibido" : `premio: ${k === "dict" ? "mítico" : "legendario o mítico"}`}</span></div>`; }).join("")}${z.fights || (z.endless && open) ? "" : `<div class="zmastery">${fmtTime(S.T.segments[zl[0]].start)}–${fmtTime(S.T.segments[zl[zl.length - 1]].end)} del episodio</div>`}</div>
             ${open && !z.endless ? (z.modes ? modeButtons(z) : `<button data-zone="${z.id}" class="primary">Entrar</button>`) : ""}
           </li>`;
         }).join("")}
@@ -2330,6 +2371,7 @@ function renderMap() {
   screen.querySelectorAll("[data-zone]").forEach((b) => (b.onclick = () => enterZone(b.dataset.zone, b.dataset.mode, b.dataset.depth)));
   $("#continueBtn")?.addEventListener("click", continuePlace);
   screen.querySelectorAll("[data-diff]").forEach((b) => (b.onclick = () => { ch.difficulty = b.dataset.diff; save(); renderMap(); }));
+  screen.querySelectorAll("[data-gaps]").forEach((b) => (b.onclick = () => { if (!!ch.gapsDouble !== (b.dataset.gaps === "1")) setGapsDouble(b.dataset.gaps === "1"); }));
   if (!CFG.online) { renderRepasoEntry(); renderEncrucijadaEntry(); }
   renderOidoEntry();
 }
@@ -3044,7 +3086,7 @@ function renderGroupMastery() {
   const lines = new Set(Q.map((e) => e.si)).size;
   const M = mastery();
   const twice = Q.some((e) => e.v);
-  el.innerHTML = `${lines} ${lines === 1 ? "frase" : "frases"}${twice ? `, dos veces con otros huecos: ${n} ejercicios` : n > lines ? ` en ${n} trozos` : ""} · dominad${n > lines ? "os" : "as"}${S.T.zones ? "" : scoreKind() === "cloze" ? " con huecos" : " al dictado"} ${m}/${n} ` +
+  el.innerHTML = `${lines} ${lines === 1 ? "frase" : "frases"}${twice ? `, dos veces con otros huecos: ${n} ejercicios` : n > lines ? ` en ${n} trozos` : ""} · dominad${n > lines ? "os" : "as"}${S.T.zones ? "" : scoreKind() === "cloze2" ? " con huecos dobles" : scoreKind() === "cloze" ? " con huecos" : " al dictado"} ${m}/${n} ` +
     Q.map((e) => `<i class="pip ${done(e) ? "on" : M[exKey(e)] != null ? "seen" : ""} ${e === F.ex ? "cur" : ""}" data-pip="${done(e) ? "Dominada" : M[exKey(e)] != null ? `Tu mejor: ${Math.round(M[exKey(e)] * 100)}%` : "Aún no la has oído"}${e.v ? " (segunda vez, otros huecos)" : ""}${e.back ? " · traída por el jefe" : ""}"></i>`).join("") +
     (F.ex?.borrowed ? ` <span class="borrowed" title="Este grupo ya no tiene frases que te falten ahora; esta es de otro grupo de la zona, de las que aún no dominas.">frase de otro grupo</span>` : "");
 }
@@ -3138,14 +3180,14 @@ let seedP = null;
 function seedRating() {
   if (!ch || ch.ratingSeed) return Promise.resolve();
   return (seedP ||= (async () => {
-    const eps = new Set([...Object.keys(ch.mastery || {}), ...Object.keys(ch.masteryCloze || {}), ...Object.keys(ch.struggle || {}), ...Object.keys(ch.weak || {})]);
+    const eps = new Set([...Object.keys(ch.mastery || {}), ...Object.keys(ch.masteryCloze || {}), ...Object.keys(ch.masteryCloze2 || {}), ...Object.keys(ch.struggle || {}), ...Object.keys(ch.weak || {})]);
     const W = (ch.words ||= {});
     for (const ep of eps) {
       let T;
       try { T = await (await fetch(`media/${encodeURIComponent(ep)}/transcript.json`)).json(); } catch { continue; }
       const H = heardOf(ep), segs = T.segments;
       const mark = (si, a, b) => { if (segs[si]) H[si] = RT.addHeard(H[si], a, b ?? segs[si].words.length, segs[si].words.length); };
-      for (const M of [ch.mastery?.[ep], ch.masteryCloze?.[ep]]) for (const [key, v] of Object.entries(M || {})) {
+      for (const M of [ch.mastery?.[ep], ch.masteryCloze?.[ep], ch.masteryCloze2?.[ep]]) for (const [key, v] of Object.entries(M || {})) {
         const e = RT.parseExKey(key);
         if (!e || !segs[e.si]) continue;
         mark(e.si, e.a, e.b);
@@ -3814,7 +3856,7 @@ function foeTip(m) {
   const raw = m.dmg * D.dmgTaken * 1.15, dr = Math.min(0.75, st.armor / (st.armor + 25 + 12 * m.lvl));
   const res = m.el ? st[`res${m.el[0].toUpperCase()}${m.el.slice(1)}`] || 0 : 0;
   const phys = m.el ? raw * 0.5 * (1 - dr) : raw * (1 - dr), elD = m.el ? raw * 0.5 * (1 - res / 100) : 0;
-  const hit = Math.max(1, Math.round(phys + elD)), twice = m.mods.includes("rapido");
+  const hit = Math.max(1, Math.round((phys + elD) * (st.takenMul || 1))), twice = m.mods.includes("rapido");
   const color = m.tier === "champion" ? "var(--r-magic)" : m.tier === "unique" || m.tier === "boss" ? "var(--r-unique)" : "var(--ink, #e4dfd2)";
   const E2 = m.el && ELEMENTS[m.el];
   const reses = Object.entries(m.res || {}).filter(([, v]) => v).sort((a, b) => b[1] - a[1]).map(([k, v]) => {
@@ -4188,7 +4230,7 @@ function hint(free) {
   $("#hintBtn").disabled = true;
   const words = exWords();
   if (F.mode === "cloze") {
-    for (const inp of document.querySelectorAll("#cloze input")) if (!inp.value) inp.placeholder = words[+inp.dataset.i].w.replace(/^[¿¡]/, "")[0] + "…";
+    for (const inp of document.querySelectorAll("#cloze input")) inp.placeholder = words[+inp.dataset.i].w.replace(/^[¿¡]/, "")[0] + "…";
   } else {
     const sk = $("#skeleton");
     sk.innerHTML = words.map((w) => { const b = w.w.replace(/[^\p{L}']/gu, ""); return `<span>${esc(b[0] || "")}${"_".repeat(Math.max(0, b.length - 1))}</span>`; }).join("");
@@ -4533,7 +4575,7 @@ function zoneRewards(z) {
 function zoneRewardsAt(z, depth) {
   const lines = zoneLines(z, depth);
   if (!lines.length) return;
-  for (const kind of z.fights ? ["dict"] : ["dict", "cloze"]) {
+  for (const kind of z.fights ? ["dict"] : ["dict", "cloze", "cloze2"]) {
     const key = zoneRewardKey(z, depth, kind);
     if (ch.zoneRewards?.[key] || mastered(lines, kind) < lines.length) continue;
     const rarity = kind === "dict" || Math.random() < 0.3 ? "mitico" : "legendario";
@@ -4543,7 +4585,7 @@ function zoneRewardsAt(z, depth) {
     else if (!where) continue; // nowhere to put it: try again later
     (ch.zoneRewards ||= {})[key] = true;
     save();
-    const what = kind === "dict" ? "todas las frases escritas enteras" : "todos los huecos rellenados";
+    const what = kind === "dict" ? "todas las frases escritas enteras" : kind === "cloze2" ? "todos los huecos dobles rellenados" : "todos los huecos rellenados";
     const zname = z.endless ? `${z.name}, ${descentName(z, depth).replace(/^D/, "d")}` : z.name;
     if (S.F) addLog(`<b>¡${esc(zname)} dominada!</b> ${what} al 100%. Premio: un objeto <span style="color:${E.itemColor(it)}">${RARITY[rarity].name.toLowerCase()}</span> (${where || "en el suelo"}).`, "good");
     celebrate({ z, kind, n: lines.length, it, where: where || "al suelo: recógelo al terminar el combate" });
@@ -4753,7 +4795,7 @@ function showCheer() {
       <div class="cheer-prize">${itemIco(c.it)}<div><b style="color:${color}">${esc(E.itemName(c.it))}</b><span class="dim">${R} · va ${esc(c.where)}</span></div></div>`
       : `<p class="cheer-kicker">${esc(c.z.name)}</p>
       <h3>¡Zona dominada!</h3>
-      <p class="cheer-what">${c.kind === "dict" ? `Escribiste enteras las ${c.n} frases` : `Rellenaste todos los huecos de las ${c.n} frases, las dos veces`}, cada una al 100%.</p>
+      <p class="cheer-what">${c.kind === "dict" ? `Escribiste enteras las ${c.n} frases` : c.kind === "cloze2" ? `Rellenaste todos los huecos dobles de las ${c.n} frases, las dos veces` : `Rellenaste todos los huecos de las ${c.n} frases, las dos veces`}, cada una al 100%.</p>
       <div class="cheer-prize">${itemIco(c.it)}<div><b style="color:${color}">Objeto ${R.toLowerCase()}</b><span class="dim">Sin identificar · va ${esc(c.where)}</span></div></div>`}
       <button class="primary" id="cheerOk">${cheers.length > 1 ? "Siguiente premio" : "¡Seguir!"}</button>
     </div>`, { cls: "cheerbox", onClose: () => { cheers.shift(); if (cheers.length) setTimeout(showCheer, 250); } });
@@ -5591,7 +5633,7 @@ function trial({ title, sub = "", clip, buttons = [], onResult, onFlag, maxPlays
     <div class="excontrols">
       <button class="playbtn" id="tPlay" title="Escuchar (Tab)"><svg viewBox="0 0 24 24"><path d="M8 5v14l11-7z"/></svg></button>
       <button id="tSlow" title="Escuchar despacio (Mayús+Tab)">Despacio</button>${maxPlays ? `<span class="dim" id="tLeft">Puedes escucharla ${maxPlays} veces</span>` : ""}
-      ${buttons.map((b, i) => `<button data-tb="${i}" title="${esc(b.title || "")}">${b.label}${b.cost != null ? ` <span class="cost">${b.cost} de oro</span>` : ""}</button>`).join("")}
+      ${buttons.map((b, i) => `<button data-tb="${i}" title="${esc(b.title || "")}">${b.label}${b.cost != null ? ` <span class="cost gold">${b.cost} de oro</span>` : ""}</button>`).join("")}
     </div>
     <div class="skeleton" id="tSkel" hidden></div>
     <textarea id="tAnswer" rows="2" placeholder="Escribe lo que oíste y pulsa Enter" autocomplete="off" autocapitalize="off" spellcheck="false"></textarea>
@@ -6079,9 +6121,8 @@ function tunjoLine() {
   const long = S.lines.filter((si) => seg(si).words.length >= 6);
   return E.pick(ok.length ? ok : long.length ? long : S.lines);
 }
-// what you've won so far, by item id: a copy of each (Recuperar gives it back if it's sold, lost or tossed)
+// what you've won so far, by item id: a copy of each (for the list under the tunjo, and which band each reached)
 const tunjoBook = () => (ch.tunjoBook ||= {});
-const ownsNow = (id) => [...ch.inv, ...ch.stash, ...Object.values(ch.equip)].some((x) => x?.tunjo === id);
 function tunjoPrize() {
   const book = tunjoBook(), band = bandOf(ch.level), left = tunjoLeft();
   // all twelve still growing: one of them again, with other properties, its thirty levels from now (the collection keeps it)
@@ -6134,8 +6175,7 @@ function tunjoPrizes() {
     <div class="tprizes">${TUNJO_ITEMS.map((d) => {
       const it = book[d.id], can = all || left.has(d.id), show = it || { base: d.look, rarity: "tunjo", tunjo: d.id, look: d.look, name: d.name };
       const note = can ? (it?.band ? `puede tocarte (el tuyo dejó de crecer en el ${it.band[1]})` : "puede tocarte") : `ya lo tienes (${it.band[0]}–${it.band[1]})`;
-      const back = it && !ownsNow(d.id) ? `<button class="small" data-tback="${d.id}" title="Lo vendiste, lo tiraste o lo perdiste: te lo devuelve">Recuperar</button>` : "";
-      return `<div class="tprize${can ? " can" : " have"}" title="${esc(d.name)} · ${note}">${itemIco(show)}<b class="${can ? "rainbow" : ""}">${esc(d.name)}</b><span class="dim small">${esc(SLOTS[BASE[d.look].slot])} · ${note}</span>${back}</div>`;
+      return `<div class="tprize${can ? " can" : " have"}" title="${esc(d.name)} · ${note}">${itemIco(show)}<b class="${can ? "rainbow" : ""}">${esc(d.name)}</b><span class="dim small">${esc(SLOTS[BASE[d.look].slot])} · ${note}</span></div>`;
     }).join("")}</div>`;
 }
 // A rainbow item's band: thirty levels from the one you won it at (at 51: 51–80). It grows with you
@@ -6164,15 +6204,6 @@ function attuneTunjo() {
   }
   if (changed) save();
   return changed;
-}
-function tunjoBack(id) {
-  const it = tunjoBook()[id];
-  if (!it || ownsNow(id)) return;
-  const copy = JSON.parse(JSON.stringify(it));
-  copy.id = Math.random().toString(36).slice(2, 10);
-  if (!stow(copy)) return toast("No te cabe: haz sitio en la bolsa o el alijo");
-  toast(`${it.name}, de vuelta contigo`, "r-tunjo", 2500);
-  renderTown();
 }
 
 // ---------- shadowing as spellcasting ----------
@@ -6356,6 +6387,7 @@ document.addEventListener("keydown", (e) => {
   if (e.key === "Escape") { closeMenu(); $("#charPanel").hidden = true; $("#invPanel").hidden = true; $("#srcPanel").hidden = true; syncDrawers(); return; }
   if (e.altKey && ["Digit1", "Digit2", "Digit3"].includes(e.code)) { e.preventDefault(); drinkType(["life", "mana", "rejuv"][+e.code.slice(-1) - 1]); return; }
   if (e.altKey && e.code === "KeyS") { e.preventDefault(); swapWeapons(); return; }
+  if (e.altKey && e.code === "KeyD" && !S.T?.zones) { e.preventDefault(); setGapsDouble(!ch.gapsDouble); return; }
   // spells: Alt+Q/W/E/R anywhere (even while typing), Q/W/E/R otherwise
   const spKey = E.spellsFor(ch).find((sp) => e.code === `Key${sp.key.toUpperCase()}`);
   if (spKey && (e.altKey || (!e.target.matches("input, textarea, select") && !e.ctrlKey && !e.metaKey))) { e.preventDefault(); return prepSpell(spKey.id); }
@@ -6390,6 +6422,12 @@ document.addEventListener("keydown", (e) => {
     }
   }
   if (typing) return;
+  // Enter: in the village, out to the road; on the road, Continuar (where you left off). Not held down
+  // (one press, one screen), and not on a focused button, which Enter already clicks.
+  if (e.key === "Enter" && !e.repeat && !e.shiftKey && !e.altKey && !e.ctrlKey && !e.metaKey && !e.target.closest("button, a")) {
+    const b = S.view === "town" ? $("#toMap") : S.view === "map" ? $("#continueBtn") : null;
+    if (b && !b.disabled) { e.preventDefault(); return b.click(); }
+  }
   if (S.view === "fight" && S.F?.checked && (e.key === "v" || e.key === "V")) { e.preventDefault(); return castShadow(); }
   if (S.view === "fight" && S.F?.checked && (e.key === "g" || e.key === "G") && $("#grimBtn")) { e.preventDefault(); return openGrimoire(); }
   if (e.key === "m" || e.key === "M") return toggleMute();
