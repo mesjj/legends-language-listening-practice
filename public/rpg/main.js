@@ -14,6 +14,8 @@ import { sfx, isMuted, setMuted, setBusy, hush, quiet, wailOver } from "./sfx.js
 import { loadBossArt, hasBossArt, bossSprite, specialMeter, bossIntro, bossShout, bossLeap, bossFinisher, bigHit, bigHurt } from "./boss.js";
 import * as MUSIC from "./music.js";
 
+// your gold with commas between thousands (3,630,026), as asked, whatever the interface language
+const goldStr = (n) => Math.round(n || 0).toLocaleString("en-US");
 const audio = $("#audio");
 const cardAudio = new Audio(); // Anki clips in the Repaso
 const stopAll = () => { audio.pause(); cardAudio.pause(); };
@@ -1378,7 +1380,7 @@ function renderItemList(box = $(".dialog.itemlist")) {
     <div class="ltop">
       <h3>Tus objetos</h3>
       <div class="ltabs" role="tablist">${LIST_TABS.map(([k, l]) => `<button role="tab" aria-selected="${k === tab}" class="${k === tab ? "on" : ""}" data-ltab="${k}">${l}</button>`).join("")}</div>
-      <span class="dim">${count} · ${ch.gold} de oro</span>
+      <span class="dim">${count} · ${goldStr(ch.gold)} de oro</span>
       <button class="x" id="listClose" aria-label="Cerrar">×</button>
     </div>
     ${!town && tab !== "equip" ? `<p class="dim small">Vender y usar el alijo: en la aldea.</p>` : ""}
@@ -1720,7 +1722,7 @@ function shirtShelf() {
 function renderInv() {
   const s = ch.swap;
   $("#invPanel").innerHTML = `
-    <div class="ptitle"><div>Inventario</div><span class="goldamt" title="Oro">${icon("coins-pile", "#e2b84a")}${ch.gold} de oro</span><button id="invSort" class="ghost small" ${ch.inv.length > 1 ? "" : "disabled"} title="Ordena la bolsa: equipo (de mejor a peor rareza, por tipo, de más nivel a menos), gemas, pociones">Ordenar</button><button id="invList" class="ghost small" title="Todo en una tabla, sin pasar el ratón por encima">Lista</button><button class="x" data-close="#invPanel" aria-label="Cerrar">×</button></div>
+    <div class="ptitle"><div>Inventario</div><span class="goldamt" title="Oro">${icon("coins-pile", "#e2b84a")}${goldStr(ch.gold)} de oro</span><button id="invSort" class="ghost small" ${ch.inv.length > 1 ? "" : "disabled"} title="Ordena la bolsa: equipo (de mejor a peor rareza, por tipo, de más nivel a menos), gemas, pociones">Ordenar</button><button id="invList" class="ghost small" title="Todo en una tabla, sin pasar el ratón por encima">Lista</button><button class="x" data-close="#invPanel" aria-label="Cerrar">×</button></div>
     <div class="doll">
       <div class="doll-portrait" id="dollFig"><span class="dolllvl" title="Nivel ${ch.level}">${ch.level}</span></div>
       ${slotCell(`weapon${s}`, "Arma", "w")}
@@ -2381,7 +2383,7 @@ function renderMap() {
 // Every answer goes straight to Anki (both cards of a note get it).
 const EASE = { 1: "Otra vez", 2: "Difícil", 3: "Bien", 4: "Fácil" };
 const EASE_EN = { 1: "Again", 2: "Hard", 3: "Good", 4: "Easy" };
-const GRADE_ACC = { 1: 0, 2: 0.6, 3: 0.9, 4: 1 };
+const GRADE_ACC = { 1: 0, 2: 0.6, 3: 1, 4: 1 }; // the hit; the streak breaks only on Otra vez (streakOn in resolveAttack)
 async function renderRepasoEntry() {
   const el = $("#repaso");
   if (!el) return;
@@ -2395,7 +2397,7 @@ async function renderRepasoEntry() {
   if (ch.reviewDecks) for (const d of decks) if (!seen.includes(d.id)) chosen.add(d.id);
   ch.reviewSeen = decks.map((d) => d.id); ch.reviewDecks = ch.reviewDecks && [...chosen];
   const total = () => decks.filter((d) => chosen.has(d.id)).reduce((a, d) => a + d.due, 0);
-  el.innerHTML = `<div class="rhead"><div><b>La cripta del repaso</b> <span class="dim">tus tarjetas de Anki pendientes; cada respuesta se guarda en Anki</span></div>
+  el.innerHTML = `<div class="rhead"><div><b>La cripta del repaso</b> ${X3} <span class="dim">tus tarjetas de Anki pendientes; cada respuesta se guarda en Anki</span></div>
       <button id="enterRepaso" class="primary"></button></div>
     <div class="rdecks">${decks.map((d) => `<label class="${d.due ? "" : "none"}"><input type="checkbox" data-deck="${d.id}" ${chosen.has(d.id) ? "checked" : ""}>
       ${esc(d.name)} ${ankiCounts(d.counts)} <span class="dim">${d.kind === "dictation" ? "dictado" : "recordar y puntuar"}</span></label>`).join("")}</div>
@@ -2442,7 +2444,7 @@ async function enterRepaso(deckIds) {
 function cardFight(name) {
   const reached = ZONES.filter((z, i) => !z.endless && (i === 0 || ch.zones[ZONES[i - 1].id]?.cleared));
   const home = reached[reached.length - 1] || ZONES[0];
-  const lvl = Math.max(home.lvl[0], Math.min(ch.level, home.lvl[1]));
+  const L = atLevel(home).lvl, lvl = Math.max(L[0], Math.min(ch.level, L[1])); // the episode's own (shifted) levels
   // flat: it stays at this level however many cards you do (a long review shouldn't get deadlier)
   S.zone = { id: "repaso", name, review: true, lvl: [lvl, lvl], monsters: home.monsters, easy: home.easy || EASY_ROSTER[home.id], boss: zoneBoss(home), packs: 9999, endless: true, flat: true };
   ch.zones.repaso = { pack: 0, cleared: false, depth: 0 };
@@ -2493,15 +2495,32 @@ function pickCard() {
 // Out of cards: whatever is left runs off, and you keep what's on the ground.
 // Flash cards go on with no screen between groups: the gold goes straight into your purse and the next
 // group comes, until the cards run out.
+// Card fights have no screen between groups: what falls is picked up as it goes, by your Opciones
+// (what Recoger would take), into the belt, the bag or the stash; the rest stays behind.
+function reviewPickup(F) {
+  const got = [];
+  for (const it of F.ground.items) {
+    if (!wanted(it)) continue;
+    if (it.kind === "potion" && ch.belt.length < stats().beltSlots) { ch.belt.push(it); got.push(it); }
+    else if (stow(it)) got.push(it);
+  }
+  F.ground.items = [];
+  if (S.review) (S.review.items ||= []).push(...got);
+  if (got.length) addLog(`Recoges: ${got.map((it) => `<span style="color:${E.itemColor(it)}">${esc(E.itemName(it))}</span>`).join(", ")}.`, "good");
+  return got;
+}
 function reviewNextPack() {
   const F = S.F, gold = F.ground.gold;
   stopAll();
+  const got = reviewPickup(F);
   ch.gold += gold;
   if (S.review) S.review.gold = (S.review.gold || 0) + gold;
   ch.zones.repaso.pack++;
   save();
   if (gold) sfx.coin();
   startEncounter();
+  // the same celebration as a normal group's (after startEncounter, which clears it), with what was picked up
+  celebrateWin({ title: S.zone.name, sub: got.length ? "A tu bolsa, tu cinturón o tu alijo." : "", gold, items: got });
   addLog(`Grupo derrotado${gold ? `: <b class="gold">+${gold} de oro</b>` : ""}. Llegan más.`, "good");
   renderHud(); renderPanels();
 }
@@ -2511,6 +2530,7 @@ function repasoDone() {
   stopAll();
   F.over = true;
   ch.gold += F.ground.gold;
+  const got = reviewPickup(F);
   S.loot = { gold: F.ground.gold + (R.gold || 0), items: [] };
   save();
   const n = Object.values(R.counts).reduce((x, y) => x + y, 0);
@@ -2523,10 +2543,13 @@ function repasoDone() {
         ${R.failed ? `<span class="bad">${R.failed} no se guardaron en Anki.</span>` : `<span class="dim">Todo guardado en Anki.</span>`}</p>`}
       ${alive(F).length ? `<p class="dim">Sin más ${R.source === "subj" ? "frases" : "tarjetas"}, los monstruos que quedaban huyen.</p>` : ""}
       ${S.loot.gold ? `<p class="gold">${icon("coins-pile", "#e2b84a")} +${S.loot.gold} de oro</p>` : ""}
+      ${R.items?.length ? `<p>Recogiste: ${R.items.map((it) => `<span style="color:${E.itemColor(it)}">${esc(E.itemName(it))}</span>`).join(", ")}.</p>` : ""}
       <div class="row"><button id="goMain" class="primary">Volver a la aldea</button></div>
     </div>`;
   if (S.loot.gold) sfx.coin();
-  $("#goMain").onclick = () => { S.F = null; S.review = null; show("town"); };
+  // the last group's own celebration, if anything fell (the summary above lists the whole session)
+  if (F.ground.gold || got.length) celebrateWin({ title: R.source === "subj" ? "Encrucijada superada" : "Repaso terminado", gold: F.ground.gold, items: got });
+  $("#goMain").onclick = () => { endCelebration(); S.F = null; S.review = null; show("town"); };
   $("#goMain").focus();
 }
 function setupCardExercise() {
@@ -2562,7 +2585,7 @@ function revealCard() {
   $("#grades").hidden = false;
   $("#grades [data-ease='3']").focus();
 }
-// Tibetan cards: your own grade is the attack. Otra vez misses, Fácil is a perfect hit.
+// Tibetan cards: your own grade is the attack. Otra vez misses (and breaks the streak), Difícil hits partly, Bien fully, Fácil is a perfect hit.
 function gradeCard(ease) {
   const F = S.F;
   if (!F || F.checked || !F.revealed) return;
@@ -2609,7 +2632,7 @@ function renderEncrucijadaEntry() {
   const cats = new Set(ch.subjCats || Object.keys(SUBJ_CATS));
   const P = ch.subj || {};
   const seen = SUBJ.filter((x) => P[x.id]).length, missed = SUBJ.filter((x) => P[x.id] && !P[x.id].streak).length;
-  el.innerHTML = `<div class="rhead"><div><b>La encrucijada</b> <span class="dim">una frase en inglés: escríbela en español, con subjuntivo o sin él</span></div>
+  el.innerHTML = `<div class="rhead"><div><b>La encrucijada</b> ${X3} <span class="dim">una frase en inglés: escríbela en español, con subjuntivo o sin él</span></div>
       <button id="enterEncruc" class="primary">Entrar</button></div>
     <div class="rdecks">${Object.entries(SUBJ_CATS).map(([id, name]) => `<label><input type="checkbox" data-scat="${id}" ${cats.has(id) ? "checked" : ""}> ${esc(name)}
       <span class="dim">${SUBJ.filter((x) => x.cat === id).length}</span></label>`).join("")}</div>
@@ -3041,7 +3064,7 @@ function renderFight() {
   screen.innerHTML = `
     <section class="fight">
       <div class="fighthead">
-        <div><b>${esc(S.zone.name)}</b> <span class="dim">${F.review ? `${S.review?.source === "subj" ? "Subjuntivo o no" : "Repaso de Anki"} · grupo ${zp.pack + 1}` : S.zone.fights ? `${LEVEL_NAME[courseFight(S.zone, zp.pack).mode]}${F.enc.boss ? " · jefe" : ` · combate ${zp.pack + 1} de ${S.zone.packs}`}` : F.enc.boss ? "Jefe" : F.extra ? `${S.zone.endless ? `${descentName(S.zone, zp.depth || 0)} · ` : ""}grupo extra · ${bossNeed(S.zone, zp.depth || 0)} frases para el jefe` : S.zone.endless ? `${descentName(S.zone, zp.depth || 0)} · grupo ${zp.pack + 1}` : `Grupo ${zp.pack + 1} de ${S.zone.packs}`} · nivel ${F.enc.lvl} · ${E.diffOf(ch).name}</span>
+        <div><b>${esc(S.zone.name)}</b> <span class="dim">${F.review ? `${S.review?.source === "subj" ? "Subjuntivo o no" : "Repaso de Anki"} ${X3} · grupo ${zp.pack + 1}` : S.zone.fights ? `${LEVEL_NAME[courseFight(S.zone, zp.pack).mode]}${F.enc.boss ? " · jefe" : ` · combate ${zp.pack + 1} de ${S.zone.packs}`}` : F.enc.boss ? "Jefe" : F.extra ? `${S.zone.endless ? `${descentName(S.zone, zp.depth || 0)} · ` : ""}grupo extra · ${bossNeed(S.zone, zp.depth || 0)} frases para el jefe` : S.zone.endless ? `${descentName(S.zone, zp.depth || 0)} · grupo ${zp.pack + 1}` : `Grupo ${zp.pack + 1} de ${S.zone.packs}`} · nivel ${F.enc.lvl} · ${E.diffOf(ch).name}</span>
           <div class="dim small fsub"><span id="groupMastery"></span><span class="tmini" id="today">${todayHtml(true)}</span></div></div>
         <div class="combo" id="combo"></div>
         <button id="portal" class="ghost" title="${F.review ? "Vuelves a la aldea con el oro que llevas ganado." : "Vuelves a la aldea. El grupo actual se reinicia."}">Volver a la aldea</button>
@@ -3059,7 +3082,7 @@ function renderFight() {
   $("#logbox").ontoggle = (e) => localStorage.setItem("rpgLogOpen", e.target.open ? "1" : "0");
   // a card fight has no end of its own (La encrucijada) or none you must reach: leaving keeps the gold of
   // what you've already beaten in this group
-  $("#portal").onclick = () => { logFightEnd("left"); stopAll(); if (F.review && !F.over) { ch.gold += F.ground.gold; F.ground.gold = 0; S.review = null; save(); } S.F = null; show("town"); };
+  $("#portal").onclick = () => { logFightEnd("left"); stopAll(); if (F.review && !F.over) { ch.gold += F.ground.gold; F.ground.gold = 0; reviewPickup(F); S.review = null; save(); } S.F = null; show("town"); };
   renderMe(); renderFoes(); renderCombo(); addLog("", "");
   S.F.log = S.F.log.filter((l) => l.text);
   $("#log").innerHTML = S.F.log.map((l) => `<li class="${l.cls}">${l.text}</li>`).join("");
@@ -3481,6 +3504,7 @@ function streakDice(F, kind = "racha") {
   const K = DICE_KIND[kind];
   const r = E.streakRoll(K.n(F), F.enc?.lvl || ch.level, stats(), E.diffOf(ch), isEasy(), K.odds, E.setOwned(ch));
   if (!r) return null;
+  if (r.gold && F.review) r.gold *= REVIEW_MUL; // the review rooms pay triple
   r.kind2 = kind; r.F = F;
   ch.stats.diceRolls = (ch.stats.diceRolls || 0) + 1;
   lineLog({ ev: "dice", kind, streak: K.n(F), roll: r.roll, need: r.need, win: !!r.win, prize: r.win ? (r.gold ? { gold: r.gold } : { rarity: r.item?.rarity, name: r.item ? E.itemName(r.item) : null }) : null, oldSet: r.item2 ? { rarity: r.item2.rarity, name: E.itemName(r.item2) } : undefined });
@@ -4181,6 +4205,10 @@ function enterFreeListening() {
   addLog(`Escuchas libres: esta frase da solo el ${Math.round(E.diffOf(ch).freeReward * 100)}% de daño, experiencia y botín.`, "bad");
 }
 const rewardMul = () => (S.F?.freeListening ? E.diffOf(ch).freeReward : 1);
+// La cripta del repaso (Anki) and La encrucijada (the subjunctive) pay three times the experience and gold
+const REVIEW_MUL = 3;
+const reviewMul = () => (S.F?.review ? REVIEW_MUL : 1);
+const X3 = `<span class="x3" title="Aquí ganas el triple: experiencia, oro y objetos">×3</span>`;
 function doPlay(slow) {
   const F = S.F;
   if (!F || (F.si == null && !F.ex?.card) || F.ex?.card?.kind === "subj") return;
@@ -4269,13 +4297,16 @@ function attack() {
 function resolveAttack(r, acc, perfectFirst) {
   const F = S.F, st = stats(), D = E.diffOf(ch), words = F.lesson || !(F.mode === "recall" || F.mode === "subj") ? exWords() : [];
   F.checked = true;
+  if (F.review) endCelebration(); // a card room's group celebration goes when you answer the next card
   logAnswer(r, acc, perfectFirst);
   // every word right with every accent: kills from this attack roll good loot at double the odds
   F.goodLoot = r.accentsPerfect ? 2 : 1;
   // gaps filled with words you've already got right in a gap again and again: less rare loot
   F.freshLoot = F.mode === "cloze" && !F.review && !F.lesson ? gapFreshness(r) : ((F.gapStale = null), 1);
   // the streak counting this answer (kills land before the streak is updated below): its loot luck
-  F.luckCombo = acc >= 1 ? F.combo + 1 : st.comboKeep && acc >= 0.85 ? F.combo : 0;
+  // in the card rooms only Otra vez breaks the streak: Difícil and up carry it on (and grow it)
+  const streakOn = acc >= 1 || (F.review && F.ease >= 2);
+  F.luckCombo = streakOn ? F.combo + 1 : st.comboKeep && acc >= 0.85 ? F.combo : 0;
   ch.stats.lines++;
   countToday();
   // an item that counts near misses as right helps in the fight (damage, streak, dodging), but what
@@ -4397,7 +4428,7 @@ function resolveAttack(r, acc, perfectFirst) {
   // a miss: the streak you had waits (ch.streakLost); 3 perfect in a row bring it back, plus those 3.
   // A miss on the way back loses it for good.
   hit.broke = 0;
-  if (acc >= 1) {
+  if (streakOn) {
     F.combo++;
     const L = ch.streakLost;
     // the way back counts only perfect lines since the miss, not the streak a fight starts with (comboStart)
@@ -4412,12 +4443,12 @@ function resolveAttack(r, acc, perfectFirst) {
     // only a streak worth getting back waits: 10 or more (REGAIN_FROM)
     const keep = F.combo >= REGAIN_FROM ? F.combo : 0;
     if (F.combo >= 3) { addLog(`Se rompe tu racha de ${F.combo}.${keep ? ` <b>${REGAIN} seguidas</b> la recuperan.` : ""}`, "bad"); hit.broke = F.combo; }
-    ch.streakLost = keep; ch.regainGot = 0; F.combo = 0;
+    ch.streakLost = keep; ch.regainGot = 0; F.combo = st.comboStart || 0; // a miss drops it to the gear's start (comboStart), not below
   }
   ch.stats.bestCombo = Math.max(ch.stats.bestCombo, F.combo);
   ch.streak = F.combo; // the streak goes on into the next group, until you miss or fall
   // the streak dice: from a streak of 5, every perfect line rolls for a prize
-  const dice = acc >= 1 ? streakDice(F) : null; // in reviews too
+  const dice = streakOn ? streakDice(F) : null; // in reviews too
   // the ear streak: only lines you listen to count; heard once and perfect, it grows; anything else ends it
   let earDice = null;
   if (!(F.mode === "recall" || F.mode === "subj")) {
@@ -4450,7 +4481,7 @@ function resolveAttack(r, acc, perfectFirst) {
     }
   }
 
-  if (F.combo === E.DICE_FROM && acc >= 1) addLog(`<b>¡Racha de ${E.DICE_FROM}!</b> Desde ahora cada frase perfecta tira los dados: sale un número del 1 al 100, y si es igual o menor que tu probabilidad de premio, ganas algo. Ahora es un ${E.diceChance(E.DICE_FROM)}% (solo gana un 1); sube 1 punto cada 2 frases perfectas, hasta un 15%, y con la racha mejora también el premio.`, "good");
+  if (F.combo === E.DICE_FROM && streakOn) addLog(`<b>¡Racha de ${E.DICE_FROM}!</b> Desde ahora cada frase perfecta tira los dados: sale un número del 1 al 100, y si es igual o menor que tu probabilidad de premio, ganas algo. Ahora es un ${E.diceChance(E.DICE_FROM)}% (solo gana un 1); sube 1 punto cada 2 frases perfectas, hasta un 15%, y con la racha mejora también el premio.`, "good");
 
   // their turn
   let taken = 0;
@@ -5047,15 +5078,17 @@ function kill(m) {
   m.fallen = true;
   const pen = m.lvl < ch.level - 6 ? 0.3 : 1;
   const D = E.diffOf(ch);
-  const mul = rewardMul();
-  gainXp(Math.round(m.xp * pen * D.xp * mul * (1 + st.xp / 100) * XP_RATE));
+  const mul = rewardMul(), rmul = reviewMul();
+  gainXp(Math.round(m.xp * pen * D.xp * mul * rmul * (1 + st.xp / 100) * XP_RATE));
   if (st.killHeal) ch.life = Math.min(st.maxLife, ch.life + st.killHeal);
   const loot = E.lootFor(m, ch, st, D, F.goodLoot || 1, E.streakLuck(F.luckCombo || 0) * (F.freshLoot ?? 1));
   // the Mandingas pays what he promised
   if (m.tier === "boss" && F.boss?.deal === "signed") { const more = E.lootFor(m, ch, st, D, F.goodLoot || 1, E.streakLuck(F.luckCombo || 0) * (F.freshLoot ?? 1)); loot.gold += more.gold; loot.items.push(...more.items); }
-  F.ground.gold += Math.round(loot.gold * mul);
-  // flash cards (Anki's, La encrucijada's) pay gold only: nothing falls to pick up
-  const items = F.review ? [] : mul < 1 ? loot.items.filter(() => Math.random() < mul) : loot.items;
+  F.ground.gold += Math.round(loot.gold * mul * rmul);
+  // the review rooms (Anki's cards, La encrucijada) drop three times what a normal kill does: two more rolls
+  let dropped = loot.items;
+  for (let k = 1; k < rmul; k++) dropped = dropped.concat(E.lootFor(m, ch, st, D, F.goodLoot || 1, E.streakLuck(F.luckCombo || 0) * (F.freshLoot ?? 1)).items);
+  const items = mul < 1 ? dropped.filter(() => Math.random() < mul) : dropped;
   // good things fall unidentified: you find out what they are by ear (Identificar)
   for (const it of items) markUnid(it); // unless you've identified one just like it before
   m.drops = items;
@@ -5085,7 +5118,17 @@ function gainXp(n) {
 function showCardResult(r, acc) {
   const F = S.F, card = F.ex.card, res = $("#result");
   // graded cards: you've already seen the back, so go straight on
-  if (card.kind === "recall") { renderGroupMastery(); return afterResult(); }
+  if (card.kind === "recall") {
+    // the streak dice hold the way: go on once they've landed (and a win's been closed with Enter),
+    // or this would stop with no button to go on with
+    renderGroupMastery();
+    const go = () => {
+      if (S.F !== F || F.ex.card !== card || F.over) return;
+      if (diceGate.size || document.querySelector(".diceshow.won:not(.wincel):not(.closing)")) return void setTimeout(go, 150);
+      afterResult();
+    };
+    return go();
+  }
   const anki = `<span class="ankigrade g${F.ease}">Anki: ${EASE[F.ease]} <span class="dim">(${EASE_EN[F.ease]})</span></span>`;
   res.innerHTML = card.kind === "recall" ? `<div class="verdict">${anki}</div>` : `
     <div class="diff">${r.html}</div>

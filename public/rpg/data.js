@@ -81,7 +81,7 @@ export const PROPS = {
   slowFree:    { fmt: "Escuchar despacio no cuesta maná", order: 43, flag: true },
   typoTol:     { fmt: "Se perdona {v} letra más por palabra", order: 44 },
   nearExact:   { fmt: "En el combate, las tildes que faltan no restan", order: 45, flag: true },
-  comboStart:  { fmt: "Empiezas cada combate con racha de al menos {v}", order: 46 },
+  comboStart:  { fmt: "Tu racha empieza en {v} y un fallo no la baja de ahí", order: 46 },
   comboKeep:   { fmt: "Un error leve no rompe tu racha", order: 47, flag: true },
   potion:      { fmt: "Las pociones curan {v}% más", order: 50 },
   beltSlots:   { fmt: "+{v} espacios para pociones", order: 51 },
