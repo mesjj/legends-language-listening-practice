@@ -181,6 +181,9 @@ main { max-width: 960px; margin: 0 auto; padding: 22px 20px; }
 .cloze input { font: 21px var(--serif); background: transparent; border: none; border-bottom: 2px solid var(--gold); text-align: center; padding: 0 2px; margin: 0 2px; outline: none; }
 .cloze input:focus { background: rgba(214,168,76,.1); }
 .skeleton span { margin-right: .4em; color: var(--dim); letter-spacing: .05em; }
+/* the hint's words are joined with no spaces: inline-blocks give the line places to wrap, and a word longer than the box breaks */
+.skeleton span { display: inline-block; }
+.skeleton { overflow-wrap: anywhere; max-width: 100%; }
 .exactions { display: flex; justify-content: flex-end; margin-top: 12px; }
 .result { margin-top: 18px; padding-top: 16px; border-top: 1px solid var(--edge); }
 .diff { font: 22px/1.7 var(--serif); }
@@ -2007,3 +2010,10 @@ body.calm *, body.calm *::before, body.calm *::after { animation-iteration-count
 
 /* rings and necklaces: their stats by item level (E.jewelImplicit) */
 .jewelimp { color: #e9c46a; }
+
+/* the review rooms' triple rewards: a bright badge */
+.x3 { display: inline-block; vertical-align: 2px; margin: 0 4px; padding: 1px 7px; border-radius: 10px; font: 700 13px/1.35 var(--sans, system-ui); letter-spacing: .02em;
+  color: #1a1000; background: linear-gradient(135deg, #fff27a, #ffb321 55%, #ff6a3d); box-shadow: 0 0 8px rgba(255, 196, 40, .75), inset 0 0 0 1px rgba(255, 255, 255, .55);
+  animation: x3glow 2.2s ease-in-out infinite; }
+@keyframes x3glow { 50% { box-shadow: 0 0 14px rgba(255, 210, 60, 1), inset 0 0 0 1px rgba(255, 255, 255, .7); } }
+@media (prefers-reduced-motion: reduce) { .x3 { animation: none; } }

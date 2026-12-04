@@ -5771,4 +5771,10 @@
 "Rellenaste todos los huecos dobles de las {0} frases, las dos veces":"You filled in all the double gaps in the {0} lines, both times",
 "Todavía no hay conjuntos de color a tu nivel.":"There are no color sets at your level yet.",
 "El objeto del arcoíris se vuelve una pieza de {0}.":"The rainbow item becomes a piece of {0}.",
-"1 objeto del arcoíris, solo → una pieza de un conjunto de color, al azar: ancestral, legendario o mítico (uno de cada tres), de su mismo nivel":"1 rainbow item, alone → a random piece of a color set: ancestral, legendary or mythic (one in three), of the same level"}
+"1 objeto del arcoíris, solo → una pieza de un conjunto de color, al azar: ancestral, legendario o mítico (uno de cada tres), de su mismo nivel":"1 rainbow item, alone → a random piece of a color set: ancestral, legendary or mythic (one in three), of the same level",
+"Recoges: {0}.":"You pick up: {0}.",
+"Recogiste: {0}.":"You picked up: {0}.",
+"{0} {1} · grupo {2}":"{0} {1} · group {2}",
+"Aquí ganas el triple: experiencia, oro y objetos":"Here you earn triple: experience, gold and items",
+"A tu bolsa, tu cinturón o tu alijo.":"To your bag, your belt or your stash.",
+"Tu racha empieza en {v} y un fallo no la baja de ahí":"Your streak starts at {v} and a miss won't drop it below that"}
