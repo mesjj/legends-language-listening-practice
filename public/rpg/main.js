@@ -4930,11 +4930,14 @@ async function playRound(F, { hits, target, attackers, taken, incoming, hit, saf
   await FX.wait(ms * (at + 1)); // +1: the turn to face them
   if (!live()) return;
   const tEl = foeEl(target);
-  if (tEl && (move === "shoot" || move === "spellcast")) {
+  // ranged weapons that fire from a thrust (crossbows aim and loose; staves point) shoot too
+  const w = ch.equip[`weapon${ch.swap}`], wb = BASE[w?.base];
+  const thrustShot = move === "thrust" && wb?.kind === "ranged";
+  if (tEl && (move === "shoot" || move === "spellcast" || thrustShot)) {
     const from = FX.pointOn(fig?.el || me, stage, 0.45, 0.5), to = FX.pointOn(tEl.querySelector(".foeart") || tEl, stage);
-    const w = ch.equip[`weapon${ch.swap}`];
-    const kind = move === "spellcast" ? "bolt" : (w?.base || "").startsWith("honda") ? "stone" : "arrow";
-    await FX.projectile(stage, from, to, kind, move === "spellcast" && color === "#f4ead2" ? "#b28cff" : color);
+    const magic = move === "spellcast" || (thrustShot && wb.magic);
+    const kind = magic ? "bolt" : (w?.base || "").startsWith("honda") ? "stone" : "arrow";
+    await FX.projectile(stage, from, to, kind, magic && color === "#f4ead2" ? "#b28cff" : color);
     if (!live()) return;
   }
   // impact: numbers grow with your streak

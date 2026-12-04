@@ -1592,7 +1592,8 @@ def build():
     json.dump({"frame": C, "cols": cols, "looks": looks, "icons": rects, "monsters": mon_rects},
               open(os.path.join(OUT, "atlas.json"), "w", encoding="utf-8"), ensure_ascii=False, separators=(",", ":"))
     print(f"{len(atlas.frames)} frames, {len(looks)} looks, {len(rects)} icons")
-    attacks = {base: attack_anim(parts[0][0]) for base, parts in BASE_LOOKS.items() if parts[0][0].startswith(("weapon_", "tool_"))}
+    # the high-level bands too: without them their weapons fell back to "slash", which their sheets lack
+    attacks = {base: attack_anim(parts[0][0]) for base, parts in {**BASE_LOOKS, **BAND_LOOKS}.items() if parts[0][0].startswith(("weapon_", "tool_"))}
     json.dump({"anims": ANIMS, "attack": attacks, "looks": anim.looks},
               open(os.path.join(OUT, "anim.json"), "w", encoding="utf-8"), ensure_ascii=False, separators=(",", ":"))
     print(f"{len(anim.files)} animation sheets for {len(anim.looks)} looks")
